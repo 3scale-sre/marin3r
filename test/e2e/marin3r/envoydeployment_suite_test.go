@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/3scale-sre/marin3r/api/envoy"
@@ -53,6 +54,7 @@ var _ = Describe("EnvoyDeployment", func() {
 				Namespace: testNamespace,
 			},
 			Spec: operatorv1alpha1.DiscoveryServiceSpec{
+				Image: discoveryImage,
 				Debug: ptr.To(true),
 			},
 		}
@@ -146,8 +148,13 @@ var _ = Describe("EnvoyDeployment", func() {
 				Spec: operatorv1alpha1.EnvoyDeploymentSpec{
 					DiscoveryServiceRef: ds.GetName(),
 					EnvoyConfigRef:      ec.GetName(),
-					Image:               ptr.To(defaults.ImageRepo + ":" + envoyVersionV3),
-					InitManager:         &operatorv1alpha1.InitManager{},
+					Image: ptr.To(func() string {
+						if image := os.Getenv("MARIN3R_E2E_ENVOY_IMAGE"); image != "" {
+							return image
+						}
+						return defaults.ImageRepo + ":" + envoyVersionV3
+					}()),
+					InitManager: &operatorv1alpha1.InitManager{Image: helperImage},
 				},
 			}
 

@@ -52,6 +52,7 @@ var _ = Describe("Envoy sidecars", func() {
 				Namespace: testNamespace,
 			},
 			Spec: operatorv1alpha1.DiscoveryServiceSpec{
+				Image: discoveryImage,
 				Debug: ptr.To(true),
 			},
 		}

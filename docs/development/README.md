@@ -182,3 +182,33 @@ The `make e2e-test` target executes end-to-end testing against a temporary local
 2. **Cluster lifecycle (`kind-create`)**: Creates a local Kind cluster using the configuration in `test/kind.yaml` (mapping ports `1080` and `1443`), deploys `cert-manager`, builds the operator container image, and loads `quay.io/3scale-sre/marin3r:test` into the cluster nodes.
 3. **Test deployment and suite execution (`e2e-envtest-suite`)**: Deploys the test manifests from `config/test` into the cluster using Kustomize and runs the Ginkgo test suite under `./test/e2e/...` (`-procs=$(nproc)`).
 4. **Cluster teardown (`kind-delete`)**: Automatically deletes the local Kind cluster upon completion.
+
+#### Testing a full Envoy image reference
+
+The runtime suite accepts `MARIN3R_E2E_ENVOY_IMAGE` as an exact image reference
+(including a registry path and tag or digest), without changing the default Envoy
+release. It applies to standalone Pods, injected sidecars, and EnvoyDeployments.
+Each starts the `envoy` executable explicitly, rather than the image entrypoint.
+
+For a prepared local Kind cluster with the operator and cert-manager installed,
+preload the selected image and all helper images, then run:
+
+```bash
+KUBECONFIG=/absolute/path/to/local-kind-kubeconfig \
+MARIN3R_E2E_CONTEXT=kind-kind \
+MARIN3R_E2E_ENVOY_IMAGE=registry.example.com/product/envoy:published-tag \
+go test ./test/e2e/marin3r -count=1 -timeout=60m -args -ginkgo.v
+```
+
+Image assessment runs require an explicit `kind-` context and reject API endpoints
+that are not loopback addresses; they do not use the kubeconfig's current context.
+The suite creates and deletes test namespaces. Only use a dedicated local Kind
+kubeconfig. `MARIN3R_E2E_HELPER_IMAGE` optionally selects the init/shutdown manager
+image, and `MARIN3R_E2E_DISCOVERY_IMAGE` selects the DiscoveryService image.
+The already-installed operator/webhook image is controlled separately by the
+cluster deployment, not these variables. Without overrides, existing defaults
+are retained. The nginx fixture uses `nginxdemos/hello:plain-text`.
+
+The NACK test publishes an invalid route regular expression, waits for the
+controller's `Rollback` state, and verifies the last-good HTTP response. Merely
+changing a listener's bind port is not a reliable NACK trigger.

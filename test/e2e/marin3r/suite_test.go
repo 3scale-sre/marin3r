@@ -16,6 +16,10 @@ limitations under the License.
 package e2e
 
 import (
+	"net"
+	"net/url"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +32,7 @@ import (
 	. "github.com/onsi/gomega"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -43,14 +48,16 @@ const (
 )
 
 var (
-	cfg           *rest.Config
-	k8sClient     client.Client
-	testEnv       *envtest.Environment
-	nameGenerator namegenerator.Generator
-	logger        logr.Logger
-	ds            *operatorv1alpha1.DiscoveryService
-	timeout       time.Duration = 300 * time.Second
-	poll          time.Duration = 5 * time.Second
+	cfg            *rest.Config
+	k8sClient      client.Client
+	testEnv        *envtest.Environment
+	nameGenerator  namegenerator.Generator
+	logger         logr.Logger
+	ds             *operatorv1alpha1.DiscoveryService
+	timeout        time.Duration = 300 * time.Second
+	poll           time.Duration = 5 * time.Second
+	helperImage    *string
+	discoveryImage *string
 )
 
 func TestAPIs(t *testing.T) {
@@ -60,6 +67,31 @@ func TestAPIs(t *testing.T) {
 }
 
 var _ = BeforeSuite(func() {
+	if image := os.Getenv("MARIN3R_E2E_HELPER_IMAGE"); image != "" {
+		helperImage = ptr.To(image)
+	}
+	if image := os.Getenv("MARIN3R_E2E_DISCOVERY_IMAGE"); image != "" {
+		discoveryImage = ptr.To(image)
+	}
+	// Assessment runs must explicitly select a local Kind context, never the current context.
+	if os.Getenv("MARIN3R_E2E_ENVOY_IMAGE") != "" {
+		Expect(os.Getenv("MARIN3R_E2E_CONTEXT")).NotTo(BeEmpty(), "image assessments require an explicit local Kind context")
+	}
+	var clusterConfig *rest.Config
+	if context := os.Getenv("MARIN3R_E2E_CONTEXT"); context != "" {
+		Expect(strings.HasPrefix(context, "kind-")).To(BeTrue())
+		Expect(os.Getenv("KUBECONFIG")).NotTo(BeEmpty())
+		var err error
+		clusterConfig, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+			&clientcmd.ClientConfigLoadingRules{ExplicitPath: os.Getenv("KUBECONFIG")},
+			&clientcmd.ConfigOverrides{CurrentContext: context},
+		).ClientConfig()
+		Expect(err).NotTo(HaveOccurred())
+		endpoint, err := url.Parse(clusterConfig.Host)
+		Expect(err).NotTo(HaveOccurred())
+		host := endpoint.Hostname()
+		Expect(host == "localhost" || net.ParseIP(host).IsLoopback()).To(BeTrue(), "assessment API endpoint must be loopback")
+	}
 
 	logger := zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true))
 	logf.SetLogger(logger)
@@ -68,6 +100,7 @@ var _ = BeforeSuite(func() {
 	nameGenerator = namegenerator.NewNameGenerator(seed)
 
 	testEnv = &envtest.Environment{
+		Config:             clusterConfig,
 		UseExistingCluster: ptr.To(true),
 	}
 

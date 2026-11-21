@@ -46,7 +46,7 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 				Name:      "instance",
 				Namespace: testNamespace,
 			},
-			Spec: operatorv1alpha1.DiscoveryServiceSpec{},
+			Spec: operatorv1alpha1.DiscoveryServiceSpec{Image: discoveryImage},
 		}
 		err = k8sClient.Create(context.Background(), ds)
 		Expect(err).ToNot(HaveOccurred())
