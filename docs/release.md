@@ -1,37 +1,84 @@
 # Release
 
-* Update Makefile variable `VERSION` to the appropiate release version. Allowed formats:
-  * alpha: `VERSION ?= 0.12.1-alpha.1`
-  * stable: `VERSION ?= 0.12.1`
+Releases are cut by CI. Nothing is published from a workstation, and no release needs a
+review approval: the generated pull request is merged by Tide once the repository checks
+pass.
+
+`VERSION` in the Makefile always names the version being built. While a patch line is in
+flight it carries the alpha suffix (`0.13.6-alpha.2`); it only loses it when a stable
+release promotes that line. `go-generate` embeds it in `api/pkg/version/zz_generated.go`,
+which is committed, so `bump-release` only has to record the version in the Makefile.
+
+Staging follows the `alpha` channel with `Automatic` approval. Production follows
+`stable` with `Manual` approval. Before this pipeline existed the alpha channel mirrored
+stable, so both resolved to the same CSV; it now diverges, by design.
 
 ## Alpha
 
-* If it is an **alpha** release, execute the following target to create appropiate `alpha` bundle files:
+Every merge to `main` publishes an alpha of the patch line `main` is on.
 
-```bash
-make prepare-alpha-release
-```
+| Step | What runs |
+|---|---|
+| 1 | `alpha-release.yaml` on the merged pull request computes the next version with `hack/next-release-version.sh alpha` |
+| 2 | `release.yaml` bumps `VERSION`, regenerates the bundle, builds and pushes the operator and bundle images |
+| 3 | the catalog is updated with the rendered CSV and a new alpha entry |
+| 4 | a pull request labelled `automated/release` is opened; Tide merges it |
+| 5 | `catalog.yaml` builds and pushes the catalog image and creates a prerelease |
 
-* Then you can manually execute operator, bundle and catalog build/push targets.
-
-```bash
-make bundle-publish
-```
-
-```bash
-make catalog-add-bundle-to-alpha
-```
-
-```bash
-make catalog-publish
-```
+An alpha is discardable. If a later merge supersedes its pull request, the version never
+appears in the catalog; the images stay in the registry, unreferenced.
 
 ## Stable
 
-* If it is an **stable** release, execute the following target to create appropiate `alpha` and `stable` bundle files:
+Two workflows, both `workflow_dispatch` only:
+
+| Workflow | Version | Use |
+|---|---|---|
+| `new-stable-patch-release` | promotes the alpha line in progress (`0.13.6-alpha.2` → `0.13.6`), or the next patch when `main` is already stable | ship what staging has been running |
+| `new-stable-minor-release` | next minor (`0.13.5` → `0.14.0`) | ship a new feature line |
+
+Both accept:
+
+- `version_override` — release an exact `X.Y.Z` instead of the computed one.
+- `dry_run` — print the computed version and stop, touching nothing. Use it first when
+  unsure: a released version number cannot be reused.
+
+The run is unattended after dispatch: same steps as alpha, except the entry goes to both
+the alpha and stable channels and `catalog.yaml` publishes a final release plus the
+`api/vX.Y.Z` module tag.
+
+A stable dispatch supersedes any alpha pull request in flight. An alpha that merges while
+a stable release is open is skipped, and the next merge picks it up.
+
+## Catalog entries
+
+Stable entries carry `skipRange: ">=<previous> <new>"`, including patch releases — that
+is the convention this channel has always followed. Alpha entries never carry one.
+
+Skipping a broken bundle is still a manual edit: add the entry comment explaining why, as
+the file already does for `v0.12.0`–`v0.12.2`. The automation only appends.
+
+## Recovering a failed run
+
+Every stage is idempotent:
+
+- the release pull request is reopened on re-run; images are pushed again under the same
+  tags;
+- `catalog.yaml` skips tagging when the GitHub release already exists, and can be re-run
+  from the Actions tab with `workflow_dispatch`;
+- `catalog-add-entry` refuses to add an entry that is already present.
+
+## Local equivalents
+
+`make prepare-alpha-release` and `make prepare-stable-release` still work for inspecting
+the generated files, but they always need an explicit `VERSION` and nothing publishes on
+their behalf:
 
 ```bash
-make prepare-stable-release
+make prepare-alpha-release VERSION=0.13.6-alpha.1
+make bundle-publish VERSION=0.13.6-alpha.1
+make catalog-add-bundle-to-alpha VERSION=0.13.6-alpha.1
 ```
 
-* Then open a [Pull Request](https://github.com/3scale-sre/marin3r/pulls), and a GitHub Action will automatically detect if it is new release or not, in order to create it by building/pushing new operator and bundle images, as well as creating a GitHub release draft. Furthermore, an additional PR will automatically be opened (via the same "release" GH action) to publish the new updated catalog image. Review and approve the PR. Once merged, the changes will trigger the "catalog" GH action to build and push the new catalog image.
+`catalog-add-entry` uses the `yq` on `PATH` (the repository has no vendored copy). Do not
+push the result by hand: it bypasses the checks and the catalog image stage.

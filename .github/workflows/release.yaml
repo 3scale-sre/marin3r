@@ -1,99 +1,181 @@
+# Builds and publishes a release and opens the pull request that lands the version
+# bump, the bundle and the catalog update. Called by alpha-release.yaml (on merge) and
+# by the two new-stable-*-release.yaml dispatchers.
+#
+# Everything is pushed with the 3scale-robot PAT: a pull request opened with
+# GITHUB_TOKEN runs no pull_request workflows, so the repository checks would never
+# report and Tide would have nothing to gate on.
 name: release
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - bundle/manifests/**
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to release.
+        required: true
+        type: string
+      channel:
+        description: alpha enters only the alpha channel.
+        required: true
+        type: string
+    secrets:
+      BUMP_TOKEN:
+        required: true
+      REGISTRY_USER:
+        required: true
+      REGISTRY_PASSWORD:
+        required: true
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  check:
-    name: Check if it's a stable release
-    runs-on: ubuntu-latest
-    outputs:
-      stable-release: ${{ env.NEW_RELEASE }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - uses: actions/cache@v4
-        with:
-          key: ${{ runner.os }}-bin
-          path: ./bin
-
-      - id: new-release
-        name: Check if it's a stable release
-        run: |
-          echo "NEW_RELEASE=$(make get-new-release)" >> $GITHUB_ENV
-
   release:
-    if: needs.check.outputs.stable-release != ''
-    name: Build and push the stable release images for the operator and the bundle
-    needs: check
     runs-on: ubuntu-latest
+    # Serialised per repository. Concurrent merges collapse into one release of the
+    # latest main: the newest run supersedes the queued one, and its version is
+    # computed from the same main, so nothing is lost.
+    concurrency:
+      group: release-pipeline
+      cancel-in-progress: false
     env:
-      RELEASE: ${{ needs.check.outputs.stable-release }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+      GH_TOKEN: ${{ secrets.BUMP_TOKEN }}
+      BUMP_TOKEN: ${{ secrets.BUMP_TOKEN }}
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
     steps:
+      - name: Preflight
+        run: |
+          set -eu
+          if [ "${GITHUB_REPOSITORY}" != "3scale-sre/marin3r" ]; then
+            echo "::error::refusing to run outside 3scale-sre/marin3r; the release pull request must never come from a fork"
+            exit 1
+          fi
+          if [ -z "${BUMP_TOKEN}" ]; then
+            echo "::error::BUMP_TOKEN is not set; it must hold the 3scale-robot PAT"
+            exit 1
+          fi
+          case "${CHANNEL}" in
+            alpha|stable) ;;
+            *) echo "::error::unknown channel ${CHANNEL}"; exit 1 ;;
+          esac
+
       - name: Checkout
         uses: actions/checkout@v4
-
-      - uses: actions/cache@v4
         with:
-          key: ${{ runner.os }}-bin
-          path: ./bin
+          token: ${{ secrets.BUMP_TOKEN }}
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --tags --force origin
+
+      - name: Assert the version is new
+        run: |
+          set -eu
+          if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::v${VERSION} is already released"
+            exit 1
+          fi
+
+      - name: Supersede older release pull requests
+        run: |
+          set -eu
+          # A stable cut wins over any alpha in flight: an alpha is discardable, a
+          # half-cut stable version is not.
+          if [ "${CHANNEL}" = "alpha" ]; then
+            if [ "$(gh pr list --state open --label automated/release --json headRefName \
+                    --jq '[.[] | select(.headRefName | startswith("release/stable-"))] | length')" != "0" ]; then
+              echo "A stable release is in flight; skipping the alpha for this merge."
+              echo "skipped=true" >> "${GITHUB_ENV}"
+              exit 0
+            fi
+          fi
+          gh pr list --state open --label automated/release --json number,headRefName \
+            --jq '.[] | "\(.number) \(.headRefName)"' |
+          while read -r number ref; do
+            echo "closing #${number} (${ref}), superseded by ${CHANNEL} v${VERSION}"
+            gh pr close "${number}" --comment "Superseded by \`${CHANNEL} v${VERSION}\`."
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${ref}" || true
+          done
+
+      - name: Prepare the release
+        if: env.skipped != 'true'
+        run: |
+          set -eu
+          if [ "${CHANNEL}" = "alpha" ]; then
+            make prepare-alpha-release VERSION="${VERSION}"
+          else
+            make prepare-stable-release VERSION="${VERSION}"
+          fi
+          generated="$(sed -n 's/.*version string = "v\(.*\)"/\1/p' api/pkg/version/zz_generated.go)"
+          if [ "${generated}" != "${VERSION}" ]; then
+            echo "::error::generated version ${generated} does not match ${VERSION}"
+            exit 1
+          fi
 
       - name: Login to quay.io/3scale-sre
+        if: env.skipped != 'true'
         uses: redhat-actions/podman-login@v1
         with:
           registry: quay.io
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
 
-      - name: Build & push operator and bundle images
-        run: make bundle-publish
+      # The bundle image has to be in the registry before the CSV can be rendered
+      # from it, so this runs before the catalog is updated.
+      - name: Build and push the operator and bundle images
+        if: env.skipped != 'true'
+        run: make bundle-publish VERSION="${VERSION}"
 
-      - name: Retrieves the bundle image name
-        run: echo "BUNDLE_IMAGE=$(make -s print-BUNDLE_IMG)" >> $GITHUB_OUTPUT
-
-      - name: Update catalog with the new bundle
-        run: make catalog
-
-      - name: Create a new draft-release in github
-        run: gh release create "${{ env.RELEASE }}" --draft --title "${{ env.RELEASE }}" --generate-notes
-
-      - name: Add the tag for the api module
+      - name: Update the catalog
+        if: env.skipped != 'true'
         run: |
-          git tag api/${{ env.RELEASE }} && git push origin api/${{ env.RELEASE }}
+          set -eu
+          if [ "${CHANNEL}" = "alpha" ]; then
+            make catalog-add-bundle-to-alpha VERSION="${VERSION}"
+          else
+            make catalog-add-bundle-to-stable VERSION="${VERSION}"
+          fi
+          make catalog-validate VERSION="${VERSION}"
 
-      - name: GIT commit and push catalog
-        env:
-          CI_COMMIT_AUTHOR_EMAIL: 3scale-robot@users.noreply.github.com
-          CI_COMMIT_AUTHOR_NAME: 3scale-robot
-          CATALOG_RELEASE_BRANCH: catalog/${{ needs.check.outputs.stable-release }}
-          CATALOG_RELEASE_PR_TITLE: "release: catalog for bundle ${{ needs.check.outputs.stable-release }}"
-          CATALOG_RELEASE_PR_BODY: |
-            This PR updates the catalog inventory files with the new bundle [${{ needs.check.outputs.stable-release }}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${{ needs.check.outputs.stable-release }}).
-
-            [${{ steps.bundle-image.outputs.BUNDLE_IMAGE }}](https://${{ steps.bundle-image.outputs.BUNDLE_IMAGE }})
-
-            Please review and merge this PR to build and release the new catalog.
-
-            /kind release
-            /priority important-soon
+      - name: Open the release pull request
+        if: env.skipped != 'true'
         run: |
-          git config --global user.name "${{ env.CI_COMMIT_AUTHOR_NAME }}"
-          git config --global user.email "${{ env.CI_COMMIT_AUTHOR_EMAIL }}"
-          git ls-remote --exit-code --heads origin refs/heads/${{ env.CATALOG_RELEASE_BRANCH }} && git push origin -d ${{ env.CATALOG_RELEASE_BRANCH }}
-          git checkout -b ${{ env.CATALOG_RELEASE_BRANCH }}
-          git add catalog
-          git commit -m "${{ env.CATALOG_RELEASE_PR_TITLE }}"
-          git push --set-upstream origin ${{ env.CATALOG_RELEASE_BRANCH }}
-          gh pr create -B main -H ${{ env.CATALOG_RELEASE_BRANCH }} --title "${{ env.CATALOG_RELEASE_PR_TITLE }}" --body "${{ env.CATALOG_RELEASE_PR_BODY }}"
+          set -eu
+          branch="release/${CHANNEL}-v${VERSION}"
+          title="release: ${CHANNEL} v${VERSION}"
+
+          git config user.name "3scale-robot"
+          git config user.email "3scale-operations@redhat.com"
+          git checkout -b "${branch}"
+          git add -A
+          git commit -m "${title}"
+          # The branch is only ever produced by this workflow; --force recovers from
+          # a leftover branch whose pull request was closed by hand.
+          git push --force origin "${branch}"
+
+          cat > /tmp/pr-body <<EOF
+          Published \`v${VERSION}\` on the \`${CHANNEL}\` channel.
+
+          - operator: \`quay.io/3scale-sre/marin3r:v${VERSION}\`
+          - bundle: \`quay.io/3scale-sre/marin3r-bundle:v${VERSION}\`
+          - catalog: \`quay.io/3scale-sre/marin3r-catalog:v${VERSION}\` and \`:latest\`, built after this merges
+
+          Tests, lint and the end-to-end suite gate this merge through Tide; no review
+          approval is required. \`/hold\` stops it. Images for this version are already
+          in the registry — if the pull request is superseded they are simply never
+          referenced by the catalog.
+
+          /kind release
+          /priority important-soon
+          EOF
+
+          gh label create automated/release \
+            --description "Version bump and catalog update generated by the release workflow; Tide merges it once the required checks pass." \
+            --color 0e8a16 >/dev/null 2>&1 || true
+
+          gh pr create --base main --head "${branch}" \
+            --label automated/release \
+            --title "${title}" \
+            --body-file /tmp/pr-body

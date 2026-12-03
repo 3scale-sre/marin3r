@@ -1,3 +1,6 @@
+# Builds and publishes the catalog image once a release has landed on main. Runs after
+# the release pull request is merged, so the image only ever serves catalog files that
+# are committed, and the bundle it references is already in the registry.
 name: catalog
 
 on:
@@ -5,26 +8,64 @@ on:
     branches:
       - main
     paths:
+      - catalog/marin3r/alpha-channel.yaml
       - catalog/marin3r/stable-channel.yaml
+      - catalog/marin3r/objects/**
   workflow_dispatch:
 
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.BUMP_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.BUMP_TOKEN }}
+          fetch-depth: 0
 
       - name: Enable QEMU
         run: sudo apt update && sudo apt install qemu-user-static
 
-      - name: Login to quay.io/3scale
+      - name: Resolve the version
+        id: release
+        run: |
+          set -eu
+          version="$(make -s print-VERSION)"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "version: v${version}"
+
+      - name: Login to quay.io/3scale-sre
         uses: redhat-actions/podman-login@v1
         with:
           registry: quay.io
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
 
-      - name: Build & push catalog
-        run: make catalog-publish
+      - name: Build and push the catalog
+        run: make catalog-publish VERSION="${{ steps.release.outputs.version }}"
+
+      - name: Tag and publish the release
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -eu
+          tag="v${VERSION}"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "${tag} is already published; nothing to do"
+            exit 0
+          fi
+          git tag "${tag}"
+          git push origin "${tag}"
+          if printf '%s' "${VERSION}" | grep -q alpha; then
+            gh release create "${tag}" --prerelease --title "${tag}" --generate-notes
+          else
+            # Stable releases also publish the api module tag.
+            git tag "api/${tag}"
+            git push origin "api/${tag}"
+            gh release create "${tag}" --latest --title "${tag}" --generate-notes
+          fi

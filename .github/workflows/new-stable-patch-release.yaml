@@ -1,0 +1,65 @@
+# Promotes the alpha line main is on, or starts the next patch line when main is
+# already stable. Runs the full release unattended once dispatched.
+name: new-stable-patch-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: 'Release this exact version instead of the computed one'
+        required: false
+        default: ""
+      dry_run:
+        description: 'Print the version that would be released and stop'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Compute the version
+        id: next
+        env:
+          OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          set -eu
+          git fetch --tags --force origin
+          if [ -n "${OVERRIDE}" ]; then
+            version="${OVERRIDE}"
+            if ! printf '%s' "${version}" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+              echo "::error::version_override must be a stable X.Y.Z version"
+              exit 1
+            fi
+          else
+            version="$(hack/next-release-version.sh stable-patch)"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "Stable patch release: \`v${version}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Dry run
+        if: inputs.dry_run
+        run: |
+          echo "Dry run: stopping before the release runs." >> "${GITHUB_STEP_SUMMARY}"
+
+  release:
+    needs: version
+    if: ${{ !inputs.dry_run }}
+    uses: ./.github/workflows/release.yaml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      channel: stable
+    secrets: inherit
