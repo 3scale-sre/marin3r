@@ -55,6 +55,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 1
+    # A minor tag is a runtime or distro jump (golang:1.26 -> 1.27, alpine:3.23 ->
+    # 3.24), which is a deliberate change, not a bump. Patches flow.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"
