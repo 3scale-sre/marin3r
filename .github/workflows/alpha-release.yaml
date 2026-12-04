@@ -1,6 +1,10 @@
 # Every merge to main produces an alpha release. Publishing a prerelease keeps stable
 # version numbers untouched: main always carries an -alpha line, and only an explicit
 # dispatch promotes it.
+#
+# There is no version job here on purpose: this workflow runs once per merge with no
+# serialisation of its own, so a version computed here would hand the same alpha to two
+# merges a minute apart. release.yaml resolves the version inside its concurrency group.
 name: alpha-release
 
 on:
@@ -13,34 +17,12 @@ permissions:
   pull-requests: read
 
 jobs:
-  version:
+  release:
     # The release workflow's own pull requests carry the label and must not recurse.
     if: >-
       github.event.pull_request.merged == true &&
       !contains(github.event.pull_request.labels.*.name, 'automated/release')
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.next.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Compute the next alpha version
-        id: next
-        run: |
-          set -eu
-          git fetch --tags --force origin
-          version="$(hack/next-release-version.sh alpha)"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "Alpha release: \`v${version}\`" >> "${GITHUB_STEP_SUMMARY}"
-
-  release:
-    needs: version
     uses: ./.github/workflows/release.yaml
     with:
-      version: ${{ needs.version.outputs.version }}
       channel: alpha
     secrets: inherit
