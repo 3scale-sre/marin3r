@@ -604,7 +604,7 @@ gopkg.in/inf.v0
 k8s.io/api/apps/v1
 k8s.io/api/autoscaling/v2
 k8s.io/api/core/v1
-# k8s.io/apimachinery v0.33.9
+# k8s.io/apimachinery v0.33.13
 ## explicit; go 1.24.0
 k8s.io/apimachinery/pkg/api/equality
 k8s.io/apimachinery/pkg/api/operation
