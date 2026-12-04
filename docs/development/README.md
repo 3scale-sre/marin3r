@@ -28,6 +28,44 @@ make vendor
 
 The `make vendor` target runs `go work sync`, tidies each module (`api`, `generators/*`, and root) with `GOWORK=off`, and vendors the dependencies for both root and `api`. Always run `make vendor` after adding, removing, or upgrading dependencies before committing.
 
+## Generated source
+
+After changing dependencies, API types or controller markers, run:
+
+```bash
+make update-generated
+```
+
+Commit the inputs and generated outputs together. This ordered target synchronizes
+the workspace, regenerates the Envoy import registry and development version/image
+packages, DeepCopy code, CRD/RBAC/webhook manifests, vendored code and API reference
+documentation, and formats the source. It explicitly covers the nested API module.
+It always uses the development identity, even if a caller supplies a release
+`VERSION` or `IMG`; it does not generate bundles or catalogs.
+
+The required generated-source PR check runs `make verify-generated` without write
+credentials, including on Dependabot PRs. It fails on tracked differences from
+`HEAD`, staged changes or nonignored new files. Run it from a clean checkout after
+committing inputs and generated outputs; it does not reset or stage your files.
+
+On failure, run `make update-generated` locally or download the
+**generated-source-repair** artifact from the Actions run. Apply its `repair.patch`
+to the checked revision, review and commit the results, then rerun the check:
+
+```bash
+git apply /path/to/repair.patch
+make update-generated
+# Review and commit the generated changes.
+make verify-generated
+```
+
+A failed generator may leave a partial patch. Fix its underlying error before
+relying on that patch. Dependabot does not run these project generators itself;
+dependency PRs that change their outputs need a generated-source follow-up commit.
+Use `[dependabot skip]` in that commit's message if Dependabot should be allowed
+to overwrite it on a later update, then regenerate again after that update.
+
+
 ## Image generation
 
 Generate a new image locally by issuing `make container-build`. Even if the operator can be run locally without building the image, MARIN3R is a single binary that contains the code for the operator, the discovery service server and the mutating webhook, so you need to generate the image at least for the former two.

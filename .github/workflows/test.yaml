@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 jobs:
+  generated:
+    uses: 3scale-sre/release-workflows/.github/workflows/generated-check.yaml@8c6f1dae0ef5115228ff14971e31b3f2a1938eea
+    with:
+      implementation_ref: 8c6f1dae0ef5115228ff14971e31b3f2a1938eea
+
   test:
     runs-on: ubuntu-latest
 
