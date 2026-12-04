@@ -1,92 +1,141 @@
 # Release
 
-Releases are cut by CI. Nothing is published from a workstation, and no release needs a
-review approval: the generated pull request is merged by Tide once the repository checks
-pass.
+Releases are published by the pinned reusable
+[`operator-release.yaml`](https://github.com/3scale-sre/release-workflows/blob/main/.github/workflows/operator-release.yaml)
+in `3scale-sre/release-workflows`. Consumer workflows only select the package and mode;
+they do not compute versions or publish artifacts themselves. There are no generated
+release pull requests and no release commits to `main`.
 
-`VERSION` in the Makefile always names the version being built. While a patch line is in
-flight it carries the alpha suffix (`0.13.6-alpha.2`); it only loses it when a stable
-release promotes that line. `go-generate` embeds it in `api/pkg/version/zz_generated.go`,
-which is committed, so `bump-release` only has to record the version in the Makefile.
+## Triggers and versions
 
-Staging follows the `alpha` channel with `Automatic` approval. Production follows
-`stable` with `Manual` approval. Before this pipeline existed the alpha channel mirrored
-stable, so both resolved to the same CSV; it now diverges, by design.
+Every merged pull request to `main` triggers `alpha-release`. Pull requests carrying
+`automated/release` are excluded during migration so an old generated release PR cannot
+start another release.
 
-## Alpha
+For stable releases, dispatch **one** of these workflows once from the Actions tab:
 
-Every merge to `main` publishes an alpha of the patch line `main` is on.
-
-| Step | What runs |
-|---|---|
-| 1 | `alpha-release.yaml` fires on the merged pull request; `release.yaml` computes the next version with `hack/next-release-version.sh alpha` once it holds the repository-wide release lock |
-| 2 | `release.yaml` bumps `VERSION`, regenerates the bundle, builds and pushes the operator and bundle images |
-| 3 | the catalog is updated with the rendered CSV and a new alpha entry |
-| 4 | a pull request labelled `automated/release` is opened, or the one already open for that version is updated in place and moved to the current `main`; its title names the `main` commit it was built from. Tide merges it |
-| 5 | `catalog.yaml` builds and pushes the catalog image and creates a prerelease |
-
-Runs are serialised on a repository-wide lock and resolve their version inside it, so a
-burst of merges cannot produce two runs that both claim the same alpha. A run that lands
-on the version an open pull request is already preparing updates that pull request
-instead of closing it and opening an identical one.
-
-An alpha is discardable. A later merge that computes a *different* version closes the
-pull request and deletes its branch, and that version never appears in the catalog; its
-images stay in the registry, unreferenced. A merge that computes the *same* version
-rebuilds the same pull request, replacing the images under the same tags.
-
-## Stable
-
-Two workflows, both `workflow_dispatch` only:
-
-| Workflow | Version | Use |
+| Workflow | Mode | Intended version |
 |---|---|---|
-| `new-stable-patch-release` | promotes the alpha line in progress (`0.13.6-alpha.2` → `0.13.6`), or the next patch when `main` is already stable | ship what staging has been running |
-| `new-stable-minor-release` | next minor (`0.13.5` → `0.14.0`) | ship a new feature line |
+| `new-stable-patch-release` | `stable-patch` | Promote the current alpha patch line, or advance the stable patch |
+| `new-stable-minor-release` | `stable-minor` | Start the next stable minor line |
 
-Both accept:
+Both accept an optional exact stable `X.Y.Z` `version_override` and a boolean `dry_run`.
+A dry run computes and reports the selection without changing release state or publishing.
+The real dispatch completes publication unattended; there is no second catalog dispatch
+or release-PR approval. Stable entries join both alpha and stable catalog channels.
+Staging follows alpha with automatic approval; production follows stable with manual
+approval. Publication does not bypass production subscription approval.
 
-- `version_override` — release an exact `X.Y.Z` instead of the computed one.
-- `dry_run` — print the computed version and stop, touching nothing. Use it first when
-  unsure: a released version number cannot be reused.
+The shared workflow serializes every publisher for this consumer with the single
+`release-pipeline` concurrency group, `cancel-in-progress: false` and `queue: max`.
+It checks out current `main` only after acquiring that lock. The selected source SHA is
+recorded with the release reservation; it is not necessarily the triggering PR's SHA.
+Versions are selected from durable release metadata, the catalog graph and existing tags,
+not the potentially stale `VERSION` development default in the Makefile.
 
-The run is unattended after dispatch: same steps as alpha, except the entry goes to both
-the alpha and stable channels and `catalog.yaml` publishes a final release plus the
-`api/vX.Y.Z` module tag.
+## Catalog branch and provenance
 
-A stable dispatch supersedes any alpha pull request in flight. An alpha that merges while
-a stable release is open is skipped, and the next merge picks it up.
+The protected `catalog` branch owns the complete file-based catalog graph under
+`catalog/marin3r/`, durable pending reservations and release metadata in
+`release-state.json`, and generated full source snapshots. Terraform bootstraps the branch
+from the pre-migration `main`, preserving all existing channels, entries, replacement
+edges and historical CSV objects. Never initialize it with an empty graph.
 
-## Catalog entries
+`main` owns handwritten source, native Make targets and root `catalog.Dockerfile`, but
+no generated catalog tree. The publisher restores the catalog from the protected branch
+before any catalog target runs. The Dockerfile remains in the source root and builds
+with context `catalog/`; its `ADD marin3r /configs` consumes the restored package tree.
+Do not recreate an independent catalog on `main`.
 
-Stable entries carry `skipRange: ">=<previous> <new>"`, including patch releases — that
-is the convention this channel has always followed. Alpha entries never carry one.
+The publisher records a pending version and source identity durably before exposing
+artifacts. It prepares generated source, verifies that its embedded version matches the
+reservation, and runs unit and end-to-end checks before publication. It publishes the
+operator, regenerates the bundle with the operator digest, validates and publishes the
+bundle, then appends the bundle digest to the catalog and validates and publishes it.
+All versioned operator, bundle and catalog images are immutable. Existing tags must not
+be overwritten, even during recovery. The mutable catalog `latest` tag advances only
+after the versioned release is complete; it is not the source of version truth.
 
-Skipping a broken bundle is still a manual edit: add the entry comment explaining why, as
-the file already does for `v0.12.0`–`v0.12.2`. The automation only appends.
+Default images are `quay.io/3scale-sre/marin3r:vVERSION`,
+`quay.io/3scale-sre/marin3r-bundle:vVERSION`, and
+`quay.io/3scale-sre/marin3r-catalog:vVERSION`. Bundle CSVs refer to the operator by
+`@sha256` digest and catalog objects refer to the bundle by digest.
 
-## Recovering a failed run
+`vVERSION` tags identify generated release snapshots on `catalog`, not unmodified `main`.
+Stable releases also tag `api/vVERSION` at the same generated snapshot. Release metadata
+preserves the original `main` source SHA separately from that snapshot's commit SHA.
+The publisher creates a prerelease for alpha and a final GitHub release for stable.
 
-Every stage is idempotent:
+## Failure recovery
 
-- the release pull request is updated in place on re-run when it is still open, and
-  opened again when it is not; images are pushed again under the same tags, so a rebuild
-  of the same version replaces them;
-- `catalog.yaml` skips tagging when the GitHub release already exists, and can be re-run
-  from the Actions tab with `workflow_dispatch`;
-- `catalog-add-entry` refuses to add an entry that is already present.
+Re-run the failed Actions run after fixing its external cause (credentials, registry,
+runner or service availability). The next non-dry-run publisher handles any durable
+pending reservation **before** servicing its current request, using the reserved source
+snapshot and version rather than rebuilding current `main` under a used tag. Successfully
+published immutable artifacts are reused and checked, not replaced.
 
-## Local equivalents
+A failed alpha may be automatically abandoned only when `main` has advanced and **all
+three** versioned images are absent. Stable releases are never automatically abandoned.
+Abandonment is terminal: the consumed version cannot be reused.
 
-`make prepare-alpha-release` and `make prepare-stable-release` still work for inspecting
-the generated files, but they always need an explicit `VERSION` and nothing publishes on
-their behalf:
+For source failures after image publication, use the reviewed shared abandonment helper
+under robot credentials with no publisher running. It requires the exact version and an
+explicit reason, restores the prior catalog graph, and preserves consumed versions and
+existing images. It refuses abandonment if release or API tags exist, or if `latest`
+already exposes that release's catalog. Follow the
+[shared recovery procedure](https://github.com/3scale-sre/release-workflows/blob/main/README.md#recovery)
+instead of deleting reservations or improvising state edits.
 
-```bash
-make prepare-alpha-release VERSION=0.13.6-alpha.1
-make bundle-publish VERSION=0.13.6-alpha.1
-make catalog-add-bundle-to-alpha VERSION=0.13.6-alpha.1
-```
+Do not move release tags, overwrite versioned image tags or manually advance `latest`
+to force progress. A conflicting existing tag or digest needs investigation.
 
-`catalog-add-entry` uses the `yq` on `PATH` (the repository has no vendored copy). Do not
-push the result by hand: it bypasses the checks and the catalog image stage.
+The catalog branch is operational release state: preserve it and its protection, history,
+metadata and full graph during incident recovery. Repair a broken catalog entry through
+a reviewed operational change on that branch, retaining the established channel graph
+and an explanation for intentional skips. Stable entries retain the native skip-range
+convention; alpha entries do not add stable skip ranges.
+
+## Native Make interface
+
+The shared publisher supplies explicit `VERSION` and `CHANNEL=alpha|stable` to every stage.
+These targets reuse the native implementation:
+
+| Target | Native operation |
+|---|---|
+| `release-prepare` | `prepare-alpha-release` or `prepare-stable-release`, then generated-version verification |
+| `release-check` | `test` then `e2e-test`, both with `TEST_GH_ACTIONS_OUTPUT=true` |
+| `release-operator-build` / `release-operator-push` | `container-buildx` / `container-pushx` |
+| `release-bundle` | `bundle` with alpha metadata for alpha, `alpha,stable` metadata for stable, and `DEFAULT_CHANNEL=$(CHANNEL)`; `IMG` is the operator digest |
+| `release-bundle-build` / `release-bundle-push` / `release-bundle-validate` | `bundle-build` / `bundle-push` / `bundle-validate` |
+| `release-catalog` | channel-specific catalog append, then `catalog-validate`; `BUNDLE_IMGS` is the bundle digest |
+| `release-catalog-build` / `release-catalog-push` | `catalog-build` / `catalog-push` |
+
+Native generation and validation targets remain available for local inspection. For
+example, `make release-prepare VERSION=1.2.3-alpha.1 CHANNEL=alpha` generates local files;
+it does not publish. Catalog operations require first restoring the existing `catalog/`
+tree from the protected branch. Do local investigation in a disposable checkout, not a
+publisher's working directory. `catalog-add-entry` needs `yq` on `PATH`.
+The obsolete publication aggregates and separate catalog workflow are removed: ordering,
+resume decisions and latest promotion belong exclusively to the shared publisher.
+
+## Migration and activation prerequisites
+
+1. Make `3scale-sre/release-workflows` public before activating these public consumers;
+   a public consumer cannot call the currently private shared repository. Keep consumer
+   PRs draft until this prerequisite is satisfied.
+2. Publish and review the shared implementation. Pin every caller to its full
+   immutable commit SHA. `uses` and `implementation_ref` must pin
+   **the same SHA**: the latter explicitly checks out the shared scripts because reusable
+   workflow execution otherwise has the caller's repository context.
+3. Apply the reviewed platform Terraform change to bootstrap and protect each `catalog`
+   branch from its existing `main` **before** merging removal of the generated catalog
+   tree. Confirm that the complete existing catalog graph was preserved.
+4. Provision the consumer's explicit `BUMP_TOKEN`, `REGISTRY_USER`, and
+   `REGISTRY_PASSWORD` Actions secrets. The token must have permission to publish release
+   state to the protected catalog branch and create tags/releases; registry credentials
+   need access to all three image repositories. Secrets are explicitly mapped, never
+   inherited wholesale. Keep Git credentials scoped; use HTTPS for Git publication.
+5. Quiesce legacy publisher runs and resolve old generated release PRs before activation.
+   Do not run old and shared publishers concurrently. Retain the transition label guard.
+   Merge the coordinated consumer cutover only after the shared workflow and protected
+   branch prerequisites are ready; do not create a real release merely to test migration.

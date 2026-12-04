@@ -3,7 +3,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/3scale-sre/marin3r)](https://goreportcard.com/report/github.com/3scale-sre/marin3r)
 [![codecov](https://codecov.io/gh/3scale-sre/marin3r/branch/main/graph/badge.svg)](https://codecov.io/gh/3scale-sre/marin3r)
 [![test](https://github.com/3scale-sre/marin3r/actions/workflows/test.yaml/badge.svg)](https://github.com/3scale-sre/marin3r/actions/workflows/test.yaml)
-[![release](https://github.com/3scale-sre/marin3r/actions/workflows/release.yaml/badge.svg)](https://github.com/3scale-sre/marin3r/actions/workflows/release.yaml)
+[![release](https://github.com/3scale-sre/marin3r/actions/workflows/alpha-release.yaml/badge.svg)](https://github.com/3scale-sre/marin3r/actions/workflows/alpha-release.yaml)
 [![license](https://badgen.net/github/license/3scale-sre/marin3r)](https://github.com/3scale-sre/marin3r/blob/master/LICENSE)
 
 Lighweight, CRD based Envoy control plane for Kubernetes:
