@@ -159,8 +159,33 @@ jobs:
             exit 1
           fi
 
-      - name: Login to quay.io/3scale-sre
+      # The pull request being rebuilt can merge while this run prepares and builds, and
+      # the version is then spent: catalog.yaml tags the merge commit. Continuing would
+      # overwrite a released version's images with a rebuild of a different tree, so stop
+      # before anything is pushed.
+      - name: Check the release is still current
+        id: current
         if: steps.supersede.outputs.skipped != 'true'
+        env:
+          EXISTING_PR: ${{ steps.supersede.outputs.existing_pr }}
+        run: |
+          set -eu
+          if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
+            echo "v${VERSION} was tagged while this run was preparing; the next merge releases the newer main."
+            echo "released=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [ -n "${EXISTING_PR}" ] &&
+             [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${EXISTING_PR}" --jq .state)" != "open" ]; then
+            echo "pull request #${EXISTING_PR} is no longer open; nothing to publish."
+            echo "released=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+      - name: Login to quay.io/3scale-sre
+        if: >-
+          steps.supersede.outputs.skipped != 'true' &&
+          steps.current.outputs.released != 'true'
         uses: redhat-actions/podman-login@v1
         with:
           registry: quay.io
@@ -170,11 +195,15 @@ jobs:
       # The bundle image has to be in the registry before the CSV can be rendered
       # from it, so this runs before the catalog is updated.
       - name: Build and push the operator and bundle images
-        if: steps.supersede.outputs.skipped != 'true'
+        if: >-
+          steps.supersede.outputs.skipped != 'true' &&
+          steps.current.outputs.released != 'true'
         run: make bundle-publish VERSION="${VERSION}"
 
       - name: Update the catalog
-        if: steps.supersede.outputs.skipped != 'true'
+        if: >-
+          steps.supersede.outputs.skipped != 'true' &&
+          steps.current.outputs.released != 'true'
         run: |
           set -eu
           if [ "${CHANNEL}" = "alpha" ]; then
@@ -185,19 +214,28 @@ jobs:
           make catalog-validate VERSION="${VERSION}"
 
       - name: Publish the release pull request
-        if: steps.supersede.outputs.skipped != 'true'
+        if: >-
+          steps.supersede.outputs.skipped != 'true' &&
+          steps.current.outputs.released != 'true'
         env:
           EXISTING_PR: ${{ steps.supersede.outputs.existing_pr }}
           BASE_COMMIT: ${{ steps.version.outputs.base_commit }}
           BASE_COMMIT_SHORT: ${{ steps.version.outputs.base_commit_short }}
         run: |
           set -eu
+          repo="${GITHUB_REPOSITORY}"
           branch="release/${CHANNEL}-v${VERSION}"
           # The subject is what lands on main, so it stays the bare version. The pull
           # request title names the main commit the images were built from, which is
           # the only thing that distinguishes two rebuilds of the same version.
           commit_title="release: ${CHANNEL} v${VERSION}"
           pr_title="${commit_title} (main@${BASE_COMMIT_SHORT})"
+
+          if [ -n "${EXISTING_PR}" ] &&
+             [ "$(gh api "repos/${repo}/pulls/${EXISTING_PR}" --jq .state)" != "open" ]; then
+            echo "pull request #${EXISTING_PR} is no longer open; not publishing ${VERSION} again."
+            exit 0
+          fi
 
           git config user.name "3scale-robot"
           git config user.email "3scale-operations@redhat.com"
@@ -232,9 +270,12 @@ jobs:
 
           if [ -n "${EXISTING_PR}" ]; then
             echo "Updating pull request #${EXISTING_PR} in place: ${pr_title}"
-            gh pr edit "${EXISTING_PR}" \
-              --title "${pr_title}" \
-              --body-file /tmp/pr-body
+            # gh pr edit reads the pull request through GraphQL, which asks for
+            # the `login` field and therefore needs `read:org`; BUMP_TOKEN carries
+            # only `repo` and `workflow`. The REST endpoint needs no extra scope.
+            gh api -X PATCH "repos/${repo}/pulls/${EXISTING_PR}" \
+              -f title="${pr_title}" \
+              -f body="$(cat /tmp/pr-body)" >/dev/null
           else
             gh pr create --base main --head "${branch}" \
               --label automated/release \

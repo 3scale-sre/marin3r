@@ -30,6 +30,10 @@ burst of merges cannot produce two runs that both claim the same alpha. A run th
 on the version an open pull request is already preparing updates that pull request
 instead of closing it and opening an identical one.
 
+If the version is tagged while a run is preparing — its pull request merged — the run
+stops before publishing anything, so a released version's images are never overwritten
+with a rebuild of a different tree.
+
 An alpha is discardable. A later merge that computes a *different* version closes the
 pull request and deletes its branch, and that version never appears in the catalog; its
 images stay in the registry, unreferenced. A merge that computes the *same* version
