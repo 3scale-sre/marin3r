@@ -46,6 +46,8 @@ entries:
     replaces: marin3r.v0.13.5
   - name: marin3r.v0.13.6-alpha.2
     replaces: marin3r.v0.13.6-alpha.1
+  - name: marin3r.v0.13.6-alpha.3
+    replaces: marin3r.v0.13.6-alpha.2
 name: alpha
 package: marin3r
 schema: olm.channel
