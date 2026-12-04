@@ -30,7 +30,19 @@ The `make vendor` target runs `go work sync`, tidies each module (`api`, `genera
 
 ## Image generation
 
-Generate a new image locally by issuing `make docker-build`. Even if the operator can be run locally without building the image, MARIN3R is a single binary that contains the code for the operator, the discovery service server and the mutating webhook, so you need to generate the image at least for the former two.
+Generate a new image locally by issuing `make container-build`. Even if the operator can be run locally without building the image, MARIN3R is a single binary that contains the code for the operator, the discovery service server and the mutating webhook, so you need to generate the image at least for the former two.
+
+The Makefile and checked-in version/image defaults use the development-only identity
+`v0.0.0-dev`; they are not the release counter. `make go-generate` refreshes embedded
+version and image values from `VERSION` and `IMG`. Override those variables for explicit
+local identities without changing the defaults on `main`.
+
+`make bundle` regenerates the ignored `bundle/` output and root `bundle.Dockerfile` from
+the source templates under `config/`, including scorecard tests, with alpha channel
+metadata by default. Run it before `make bundle-build`. The generated catalog is also
+ignored and must be restored from the protected `catalog` branch before catalog
+operations; never initialize a new empty catalog. See [Release](../release.md) for
+artifact ownership, generated source snapshots and the publication/recovery interface.
 
 ## Starting a Kind kubernetes cluster
 
@@ -40,7 +52,7 @@ Run a Kind cluster locally by using the following command. The Makefile will tak
 make kind-create
 ```
 
-The make target will also load the latest locally generated image into the cluster, which will be always tagged as `quay.io/3scale-sre/marin3r:test`. This tag is updated each time you issue a `make docker-build` command.
+The make target will also load the latest locally generated image into the cluster, which will be always tagged as `quay.io/3scale-sre/marin3r:test`. This tag is updated each time you issue a `make container-build` command.
 
 Once the Kind cluster is up and running export the kubeconfig file into your shell:
 

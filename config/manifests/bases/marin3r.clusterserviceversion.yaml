@@ -14,7 +14,7 @@ metadata:
     operatorframework.io/arch.amd64: supported
     operatorframework.io/arch.arm64: supported
     operatorframework.io/os.linux: supported
-  name: marin3r.v0.0.0
+  name: marin3r.v0.0.0-dev
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -916,4 +916,4 @@ spec:
   maturity: alpha
   provider:
     name: Red Hat
-  version: 0.0.0
+  version: 0.0.0-dev
