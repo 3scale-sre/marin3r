@@ -28,8 +28,14 @@ jobs:
           token: ${{ secrets.BUMP_TOKEN }}
           fetch-depth: 0
 
+      # qemu-user-static is no longer installable on the runner image: it became a
+      # virtual package. The catalog image runs `opm serve` at build time, so the arm64
+      # layer has to actually execute. This registers binfmt handlers with the kernel,
+      # which podman picks up as well.
       - name: Enable QEMU
-        run: sudo apt update && sudo apt install qemu-user-static
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
 
       - name: Resolve the version
         id: release
