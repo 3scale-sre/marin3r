@@ -1,15 +1,14 @@
-# VERSION defines the project version for the bundle.
-# Update this value when you upgrade the version of your project.
-# To re-generate a bundle for another specific version without changing the standard setup, you can:
-# - use the VERSION as arg of the bundle target (e.g make bundle VERSION=0.0.2)
-# - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
-VERSION ?= 0.13.6-alpha.4
+# VERSION is the development-only identity used by local builds and generation.
+# The shared publisher supplies an explicit reserved VERSION for every release;
+# this default is never a release counter and must not be bumped on main.
+VERSION ?= 0.0.0-dev
 
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "candidate,fast,stable")
 # To re-generate a bundle for other specific channels without changing the standard setup, you can:
 # - use the CHANNELS as arg of the bundle target (e.g make bundle CHANNELS=candidate,fast,stable)
 # - use environment variables to overwrite this value (e.g export CHANNELS="candidate,fast,stable")
+CHANNELS ?= alpha
 ifneq ($(origin CHANNELS), undefined)
 BUNDLE_CHANNELS := --channels=$(CHANNELS)
 endif
@@ -19,6 +18,7 @@ endif
 # To re-generate a bundle for any other default channel without changing the default setup, you can:
 # - use the DEFAULT_CHANNEL as arg of the bundle target (e.g make bundle DEFAULT_CHANNEL=stable)
 # - use environment variables to overwrite this value (e.g export DEFAULT_CHANNEL="stable")
+DEFAULT_CHANNEL ?= alpha
 ifneq ($(origin DEFAULT_CHANNEL), undefined)
 BUNDLE_DEFAULT_CHANNEL := --default-channel=$(DEFAULT_CHANNEL)
 endif
@@ -471,7 +471,7 @@ BUNDLE_IMGS ?= $(BUNDLE_IMG)
 CATALOG_IMG ?= $(IMAGE_TAG_BASE)-catalog:v$(VERSION)
 
 # The image contailer file for the catalog
-CATALOG_CONTAINER_FILE := "catalog/marin3r.Dockerfile"
+CATALOG_CONTAINER_FILE := "catalog.Dockerfile"
 
 # The image docker context for the catalog
 CATALOG_CONTAINER_CTX := "catalog/"
@@ -598,16 +598,45 @@ prepare-stable-release: bump-release generate fmt vet manifests go-generate vend
 bump-release: ## Write the release name to the Makefile; go-generate embeds it in the version package
 	sed -i 's/^VERSION ?= .*/VERSION ?= $(VERSION)/' Makefile
 
-.PHONY: bundle-publish
-bundle-publish: container-buildx container-pushx bundle-build bundle-push bundle-validate ## Builds and pushes operator and bundle images
+# The shared publisher owns ordering, immutable publication and recovery.
+CHANNEL ?= alpha
 
-.PHONY: catalog-publish
-catalog-publish: catalog-build catalog-push catalog-retag-latest ## Builds and pushes the catalog image
+.PHONY: release-prepare
+release-prepare: ## Prepare and verify the explicitly reserved release version.
+	$(MAKE) prepare-$(CHANNEL)-release
+	@grep -Fxq 'VERSION ?= $(VERSION)' Makefile
+	@grep -Fq 'version string = "v$(VERSION)"' api/pkg/version/zz_generated.go
 
-.PHONY: catalog-retag-latest
-catalog-retag-latest:
-	$(CONTAINER_TOOL) tag $(CATALOG_IMG) $(IMAGE_TAG_BASE)-catalog:latest
-	$(call container-push-multiplatform,$(IMAGE_TAG_BASE)-catalog:latest,$(CONTAINER_TOOL))
+.PHONY: release-check
+release-check: ## Run checks before exposing release artifacts.
+	$(MAKE) test TEST_GH_ACTIONS_OUTPUT=true
+	$(MAKE) e2e-test TEST_GH_ACTIONS_OUTPUT=true
+
+.PHONY: release-operator-build release-operator-push
+release-operator-build: container-buildx
+release-operator-push: container-pushx
+
+.PHONY: release-bundle
+release-bundle: ## Regenerate the bundle with the supplied immutable operator IMG.
+	@if [ "$(CHANNEL)" = stable ]; then \
+		$(MAKE) bundle CHANNELS=alpha,stable DEFAULT_CHANNEL=stable; \
+	else \
+		$(MAKE) bundle CHANNELS=alpha DEFAULT_CHANNEL=alpha; \
+	fi
+
+.PHONY: release-bundle-build release-bundle-push release-bundle-validate
+release-bundle-build: bundle-build
+release-bundle-push: bundle-push
+release-bundle-validate: bundle-validate
+
+.PHONY: release-catalog
+release-catalog: ## Append the supplied immutable BUNDLE_IMGS to the restored catalog.
+	$(MAKE) catalog-add-bundle-to-$(CHANNEL)
+	$(MAKE) catalog-validate
+
+.PHONY: release-catalog-build release-catalog-push
+release-catalog-build: catalog-build
+release-catalog-push: catalog-push
 
 ##@ Run components locally
 
