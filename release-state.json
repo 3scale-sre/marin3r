@@ -6,10 +6,11 @@
       "channel": "alpha",
       "source": "b9a7abd25fe4f0f744a9e97b0e767230a79598c1",
       "request": "47441845270",
-      "phase": "prepared",
+      "phase": "abandoned",
       "digests": {},
       "catalog_base": "74e2bb1f163a8bfb27d148dbf55aed0be894004f",
-      "worktree": "4dcbf20f8b50df2bbab404687a8228d34f701d94"
+      "worktree": "a46e5b24ab5a5de3a54036d3db80a08db057f285",
+      "abandon_reason": "Superseded before artifact publication by main@8922c0d3956e896e50f8515417bbe7420b1cb4ab"
     }
   ],
   "baseline": "0.13.6-alpha.4"
