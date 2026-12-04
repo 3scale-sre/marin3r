@@ -94,18 +94,37 @@ help: ## Display this help.
 print-%  : ; @echo $($*)
 
 ##@ Development
+.PHONY: update-generated
+update-generated: ## Regenerate all tracked source-derived outputs at the development identity.
+	$(MAKE) vendor VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+	$(MAKE) go-generate VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+	$(MAKE) generate VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+	$(MAKE) manifests VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+	$(MAKE) fmt VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+	$(MAKE) vendor VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+	$(MAKE) refdocs VERSION=0.0.0-dev IMG=$(IMAGE_TAG_BASE):v0.0.0-dev
+
+.PHONY: verify-generated
+verify-generated: update-generated ## Fail if tracked files differ from HEAD or nonignored new files remain.
+	@if ! git diff --exit-code HEAD -- || ! git diff --cached --exit-code HEAD -- || [ -n "$$(git ls-files --others --exclude-standard)" ]; then \
+		echo "Generated source is out of date. Run make update-generated and commit the results."; \
+		git status --short; \
+		exit 1; \
+	fi
+
 
 .PHONY: manifests
-manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+manifests: go.work controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
+	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./...;./api/..." output:crd:artifacts:config=config/crd/bases
 
 .PHONY: generate
-generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
-	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+generate: go.work controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
+	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./...;./api/..."
 
 .PHONY: fmt
-fmt: ## Run go fmt against code.
+fmt: go.work ## Run go fmt against code.
 	go fmt ./...
+	cd api && go fmt ./...
 
 .PHONY: vet
 vet: ## Run go vet against code.
@@ -603,6 +622,7 @@ CHANNEL ?= alpha
 
 .PHONY: release-prepare
 release-prepare: ## Prepare and verify the explicitly reserved release version.
+	$(MAKE) verify-generated
 	$(MAKE) prepare-$(CHANNEL)-release
 	@grep -Fxq 'VERSION ?= $(VERSION)' Makefile
 	@grep -Fq 'version string = "v$(VERSION)"' api/pkg/version/zz_generated.go
@@ -610,7 +630,7 @@ release-prepare: ## Prepare and verify the explicitly reserved release version.
 .PHONY: release-check
 release-check: ## Run checks before exposing release artifacts.
 	$(MAKE) test TEST_GH_ACTIONS_OUTPUT=true
-	$(MAKE) e2e-test TEST_GH_ACTIONS_OUTPUT=true
+	$(MAKE) e2e-test TEST_GH_ACTIONS_OUTPUT=true IMG=$(IMAGE_TAG_BASE):test
 
 .PHONY: release-operator-build release-operator-push
 release-operator-build: container-buildx

@@ -63,10 +63,14 @@ collection without extra refs. Snapshots contain the selected source plus genera
 release identities, bundle, bundle Dockerfile and restored catalog needed for recovery.
 
 The publisher records a pending version and source identity durably before exposing
-artifacts. It prepares generated source, verifies that its embedded version matches the
-reservation, and runs unit and end-to-end checks before publication. It publishes the
-operator, regenerates the bundle with the operator digest, validates and publishes the
-bundle, then appends the bundle digest to the catalog and validates and publishes it.
+artifacts. Before substituting release identities, `release-prepare` runs the same
+generated-source consistency gate as PR CI; release preparation must not silently
+repair stale source generation. It then verifies that its embedded version matches
+the reservation and runs unit and end-to-end checks before publication. E2e images
+use the local `:test` tag, leaving `vVERSION` available for the multiarch manifest
+list. It publishes the operator, regenerates the bundle with the operator digest,
+validates and publishes the bundle, then appends the bundle digest to the catalog
+and validates and publishes it.
 All versioned operator, bundle and catalog images are immutable. Existing tags must not
 be overwritten, even during recovery. The mutable catalog `latest` tag advances only
 after the versioned release is complete; it is not the source of version truth.
@@ -120,8 +124,8 @@ These targets reuse the native implementation:
 
 | Target | Native operation |
 |---|---|
-| `release-prepare` | `prepare-alpha-release` or `prepare-stable-release`, then generated-version verification |
-| `release-check` | `test` then `e2e-test`, both with `TEST_GH_ACTIONS_OUTPUT=true` |
+| `release-prepare` | `verify-generated`, then `prepare-alpha-release` or `prepare-stable-release` and generated-version verification |
+| `release-check` | `test` then `e2e-test`, both with `TEST_GH_ACTIONS_OUTPUT=true`; the e2e image uses `IMG=$(IMAGE_TAG_BASE):test` |
 | `release-operator-build` / `release-operator-push` | `container-buildx` / `container-pushx` |
 | `release-bundle` | `bundle` with alpha metadata for alpha, `alpha,stable` metadata for stable, and `DEFAULT_CHANNEL=$(CHANNEL)`; `IMG` is the operator digest |
 | `release-bundle-build` / `release-bundle-push` / `release-bundle-validate` | `bundle-build` / `bundle-push` / `bundle-validate` |
