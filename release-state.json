@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "releases": [
+    {
+      "version": "0.13.6-alpha.5",
+      "channel": "alpha",
+      "source": "b9a7abd25fe4f0f744a9e97b0e767230a79598c1",
+      "request": "47441845270",
+      "phase": "reserved",
+      "digests": {},
+      "catalog_base": "74e2bb1f163a8bfb27d148dbf55aed0be894004f",
+      "worktree": "2b50f366ac9e4ce3fd39cd5a71fea19cc944744b"
+    }
+  ],
+  "baseline": "0.13.6-alpha.4"
+}
