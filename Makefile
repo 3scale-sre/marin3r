@@ -142,8 +142,17 @@ gen-pkg-image: export TARGET_PATH = $(PWD)/bin
 gen-pkg-image: ## builds the gen-pkg-image binary
 	 cd generators/pkg-image && go build -o $${TARGET_PATH}/gen-pkg-image main.go
 
+# go.work is gitignored: Dependabot refuses to update a workspace whose modules
+# vendor ("Vendored workspaces are not yet supported"), and both the root and api/
+# modules do. The recipes that cross module boundaries (unit tests, `go work sync`)
+# create one on demand instead, so local and CI runs stay identical.
+GO_WORK_MODULES = . ./api ./generators/pkg-envoy-proto ./generators/pkg-image ./generators/pkg-version
+
+go.work:
+	go work init $(GO_WORK_MODULES)
+
 .PHONY: vendor
-vendor:
+vendor: go.work
 	go work sync
 	cd api && GOWORK=off go mod tidy && GOWORK=off go mod vendor
 	cd generators/pkg-envoy-proto && GOWORK=off go mod tidy
@@ -173,7 +182,7 @@ endif
 
 
 .PHONY: test
-test: manifests generate fmt vet envtest ginkgo ## Run tests.
+test: go.work manifests generate fmt vet envtest ginkgo ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
 		$(GINKGO) $(GINKGO_FLAGS) -procs=$(shell nproc) -coverprofile=$(COVERPROFILE) -coverpkg=$(COVERPKG) $(TEST_PKG) | \
 		grep -v "warning: no packages being tested depend on matches for pattern"
