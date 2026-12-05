@@ -3,7 +3,7 @@ kind: Kustomization
 images:
 - name: controller
   newName: quay.io/3scale-sre/marin3r
-  newTag: v0.0.0-dev
+  newTag: v0.13.6-alpha.6
 resources:
 - manager.yaml
 
