@@ -77,10 +77,10 @@
       "channel": "alpha",
       "source": "75784f6eff62df6cc6fd5867c5d7841ab8b0ec28",
       "request": "47813728635",
-      "phase": "reserved",
+      "phase": "prepared",
       "digests": {},
       "catalog_base": "4ecc2862ba4cf27af8d4256f969384067b0fc70b",
-      "worktree": "23b08fe4fe599e7f9aa255bfa740efa4375538ff"
+      "worktree": "799d55c6ddfc313d49dd118d9b578bf24837b109"
     }
   ],
   "baseline": "0.13.6-alpha.4"
