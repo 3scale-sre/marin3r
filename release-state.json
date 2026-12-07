@@ -47,8 +47,10 @@
       "channel": "alpha",
       "source": "e05c33ed866c7a66d567998ad83219fc6e118900",
       "request": "47788282149",
-      "phase": "prepared",
-      "digests": {},
+      "phase": "operator",
+      "digests": {
+        "operator": "sha256:4aaa39aec52b4e0525072f5b745e5ee8b04d9aecb5aa1a31e6f97196d153dbd0"
+      },
       "catalog_base": "37fd1d324a3c6c7888a5203d176bfb7188f39ea7",
       "worktree": "900764cbd3c7ccea3e653136386200ca290ebe3d"
     }
