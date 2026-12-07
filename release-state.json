@@ -107,10 +107,10 @@
       "channel": "stable",
       "source": "9760ac47e2d039c4a133873252f6aff51596851d",
       "request": "47831522727",
-      "phase": "reserved",
+      "phase": "prepared",
       "digests": {},
       "catalog_base": "cda1f73e5c54c9697b203a691147c2c769d3a9fa",
-      "worktree": "9c709363294bca262f83c56a6866872c0826c437"
+      "worktree": "969953153e37ed4c8607269a41b14b7c96c6dbfb"
     }
   ],
   "baseline": "0.13.6-alpha.4"
