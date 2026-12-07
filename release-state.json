@@ -92,10 +92,10 @@
       "channel": "alpha",
       "source": "9760ac47e2d039c4a133873252f6aff51596851d",
       "request": "47820094569",
-      "phase": "reserved",
+      "phase": "prepared",
       "digests": {},
       "catalog_base": "8df5131948fbf77babc78fce9840a33ca3de2899",
-      "worktree": "3a0876eb2da9bf14bccedab9bd697e4d7396e2cc"
+      "worktree": "f3a2106705ffb52802a9cb0e90ac88367f529f2e"
     }
   ],
   "baseline": "0.13.6-alpha.4"
