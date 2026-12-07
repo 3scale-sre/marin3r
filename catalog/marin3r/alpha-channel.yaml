@@ -1,0 +1,65 @@
+---
+entries:
+  - name: marin3r.v0.7.0
+  - name: marin3r.v0.8.0
+    replaces: marin3r.v0.7.0
+    skipRange: ">=0.7.0 <0.8.0"
+  - name: marin3r.v0.9.0
+    replaces: marin3r.v0.8.0
+    skipRange: ">=0.8.0 <0.9.0"
+  - name: marin3r.v0.9.1
+    replaces: marin3r.v0.9.0
+    skipRange: ">=0.9.0 <0.9.1"
+  - name: marin3r.v0.10.0
+    replaces: marin3r.v0.9.1
+    skipRange: ">=0.9.1 <0.10.0"
+  - name: marin3r.v0.11.0
+    replaces: marin3r.v0.10.0
+    skipRange: ">=0.10.0 <0.11.0"
+  - name: marin3r.v0.11.1
+    replaces: marin3r.v0.11.0
+    skipRange: ">=0.11.0 <0.11.1"
+  - name: marin3r.v0.12.3
+    replaces: marin3r.v0.11.1
+    # bundle v0.12.0 is skipped due to bug https://github.com/3scale-sre/marin3r/pull/190
+    # bundle v0.12.1 is skipped due to bug https://github.com/3scale-sre/marin3r/pull/202
+    # bundle v0.12.2 is skipped due to CVE-2023-39325
+    skipRange: ">=0.11.1 <0.12.3"
+  - name: marin3r.v0.13.0
+    replaces: marin3r.v0.12.3
+    skipRange: ">=0.12.3 <0.13.0"
+  - name: marin3r.v0.13.1
+    replaces: marin3r.v0.13.0
+    skipRange: ">=0.13.0 <0.13.1"
+  - name: marin3r.v0.13.2
+    replaces: marin3r.v0.13.1
+    skipRange: ">=0.13.1 <0.13.2"
+  - name: marin3r.v0.13.3
+    replaces: marin3r.v0.13.2
+    skipRange: ">=0.13.2 <0.13.3"
+  - name: marin3r.v0.13.4
+    replaces: marin3r.v0.13.3
+    skipRange: ">=0.13.3 <0.13.4"
+  - name: marin3r.v0.13.5
+    replaces: marin3r.v0.13.4
+  - name: marin3r.v0.13.6-alpha.1
+    replaces: marin3r.v0.13.5
+  - name: marin3r.v0.13.6-alpha.2
+    replaces: marin3r.v0.13.6-alpha.1
+  - name: marin3r.v0.13.6-alpha.3
+    replaces: marin3r.v0.13.6-alpha.2
+  - name: marin3r.v0.13.6-alpha.4
+    replaces: marin3r.v0.13.6-alpha.3
+  - name: marin3r.v0.13.6-alpha.6
+    replaces: marin3r.v0.13.6-alpha.4
+  - name: marin3r.v0.13.6-alpha.7
+    replaces: marin3r.v0.13.6-alpha.6
+  - name: marin3r.v0.13.6-alpha.8
+    replaces: marin3r.v0.13.6-alpha.7
+  - name: marin3r.v0.13.6-alpha.9
+    replaces: marin3r.v0.13.6-alpha.8
+  - name: marin3r.v0.13.6-alpha.10
+    replaces: marin3r.v0.13.6-alpha.9
+name: alpha
+package: marin3r
+schema: olm.channel
