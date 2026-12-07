@@ -107,7 +107,7 @@
       "channel": "stable",
       "source": "9760ac47e2d039c4a133873252f6aff51596851d",
       "request": "47831522727",
-      "phase": "catalog",
+      "phase": "published",
       "digests": {
         "operator": "sha256:420665020f40cda3c5f07bfd6283d5aab7b43b90f4384324d9d6e4227b175110",
         "bundle": "sha256:351360a9c1bdd52bc1a2299288363cf7ec34c90f46087abb97971ca0b37f24f2",
