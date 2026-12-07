@@ -1,7 +1,7 @@
 # VERSION is the development-only identity used by local builds and generation.
 # The shared publisher supplies an explicit reserved VERSION for every release;
 # this default is never a release counter and must not be bumped on main.
-VERSION ?= 0.0.0-dev
+VERSION ?= 0.13.6-alpha.8
 
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "candidate,fast,stable")
