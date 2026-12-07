@@ -77,7 +77,7 @@
       "channel": "alpha",
       "source": "75784f6eff62df6cc6fd5867c5d7841ab8b0ec28",
       "request": "47813728635",
-      "phase": "catalog",
+      "phase": "published",
       "digests": {
         "operator": "sha256:924a85d60d267e192e8c2bbc17165058ea2b098fa353dd04bdf5537f42217a44",
         "bundle": "sha256:171a8efcb1aa914993b69c95cc739e7b60552210eb7c7137a3a90e6d76b078dd",
