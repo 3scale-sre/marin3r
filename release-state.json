@@ -107,8 +107,10 @@
       "channel": "stable",
       "source": "9760ac47e2d039c4a133873252f6aff51596851d",
       "request": "47831522727",
-      "phase": "prepared",
-      "digests": {},
+      "phase": "operator",
+      "digests": {
+        "operator": "sha256:420665020f40cda3c5f07bfd6283d5aab7b43b90f4384324d9d6e4227b175110"
+      },
       "catalog_base": "cda1f73e5c54c9697b203a691147c2c769d3a9fa",
       "worktree": "969953153e37ed4c8607269a41b14b7c96c6dbfb"
     }
