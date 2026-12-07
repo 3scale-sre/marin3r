@@ -77,9 +77,10 @@
       "channel": "alpha",
       "source": "75784f6eff62df6cc6fd5867c5d7841ab8b0ec28",
       "request": "47813728635",
-      "phase": "bundle-prepared",
+      "phase": "bundle",
       "digests": {
-        "operator": "sha256:924a85d60d267e192e8c2bbc17165058ea2b098fa353dd04bdf5537f42217a44"
+        "operator": "sha256:924a85d60d267e192e8c2bbc17165058ea2b098fa353dd04bdf5537f42217a44",
+        "bundle": "sha256:171a8efcb1aa914993b69c95cc739e7b60552210eb7c7137a3a90e6d76b078dd"
       },
       "catalog_base": "4ecc2862ba4cf27af8d4256f969384067b0fc70b",
       "worktree": "12d0de5447127d1d13d756ab7068a3c26fd58db8"
