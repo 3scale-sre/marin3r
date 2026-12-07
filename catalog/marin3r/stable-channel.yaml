@@ -38,6 +38,9 @@ entries:
     skipRange: ">=0.13.3 <0.13.4"
   - name: marin3r.v0.13.5
     replaces: marin3r.v0.13.4
+  - name: marin3r.v0.13.6
+    replaces: marin3r.v0.13.5
+    skipRange: '>=0.13.5 <0.13.6'
 name: stable
 package: marin3r
 schema: olm.channel
