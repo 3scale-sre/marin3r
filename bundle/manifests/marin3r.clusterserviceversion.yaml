@@ -173,7 +173,7 @@ metadata:
     categories: Networking
     certified: "false"
     containerImage: quay.io/3scale-sre/marin3r
-    createdAt: "2026-12-07T13:47:32Z"
+    createdAt: "2026-12-11T15:00:05Z"
     description: Lighweight, CRD based Envoy control plane for Kubernetes
     operators.operatorframework.io/builder: operator-sdk-v1.42.3
     operators.operatorframework.io/internal-objects: '["envoyconfigrevisions.marin3r.3scale.net","discoveryservicecertificates.operator.marin3r.3scale.net"]'
@@ -184,7 +184,7 @@ metadata:
     operatorframework.io/arch.amd64: supported
     operatorframework.io/arch.arm64: supported
     operatorframework.io/os.linux: supported
-  name: marin3r.v0.13.6
+  name: marin3r.v0.13.7-alpha.1
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -219,8 +219,9 @@ spec:
         displayName: Is CA
         path: isCA
       - description: |-
-          SecretRef is a reference to the secret that will hold the certificate
-          and the private key.
+          SecretRef references the Secret that holds the certificate and private key.
+          Its namespace must be empty or match this DiscoveryServiceCertificate's namespace.
+          Empty means the current namespace; cross-namespace references are rejected.
         displayName: Secret Ref
         path: secretRef
       - description: |-
@@ -769,6 +770,19 @@ spec:
       - description: Version is a hash of the EnvoyResources field
         displayName: Version
         path: revisions[0].version
+      - description: |-
+          SelectedRevision identifies the exact revision authorized for publication.
+          Its name and UID must both match; revision status is observational only.
+        displayName: Selected Revision
+        path: selectedRevision
+      - description: |-
+          Ref is a reference to the EnvoyConfigRevision object that
+          holds the configuration matching the Version field.
+        displayName: Ref
+        path: selectedRevision.ref
+      - description: Version is a hash of the EnvoyResources field
+        displayName: Version
+        path: selectedRevision.version
       version: v1alpha1
     - description: |-
         EnvoyDeployment is a resource to deploy and manage a Kubernetes Deployment
@@ -1042,7 +1056,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.annotations['olm.targetNamespaces']
-                image: quay.io/3scale-sre/marin3r@sha256:420665020f40cda3c5f07bfd6283d5aab7b43b90f4384324d9d6e4227b175110
+                image: quay.io/3scale-sre/marin3r:v0.13.7-alpha.1
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -1120,7 +1134,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.annotations['olm.targetNamespaces']
-                image: quay.io/3scale-sre/marin3r@sha256:420665020f40cda3c5f07bfd6283d5aab7b43b90f4384324d9d6e4227b175110
+                image: quay.io/3scale-sre/marin3r:v0.13.7-alpha.1
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -1152,34 +1166,18 @@ spec:
                     - ALL
               securityContext:
                 runAsNonRoot: true
-              serviceAccountName: marin3r-controller-manager
+              serviceAccountName: marin3r-controller-webhook
               terminationGracePeriodSeconds: 10
       permissions:
       - rules:
-        - apiGroups:
-          - ""
-          resources:
-          - configmaps
-          verbs:
-          - get
-          - list
-          - watch
-          - create
-          - update
-          - patch
-          - delete
         - apiGroups:
           - coordination.k8s.io
           resources:
           - leases
           verbs:
           - get
-          - list
-          - watch
           - create
           - update
-          - patch
-          - delete
         - apiGroups:
           - ""
           resources:
@@ -1255,13 +1253,11 @@ spec:
           - marin3r.3scale.net
           resources:
           - envoyconfigrevisions
-          - envoyconfigs
           verbs:
           - create
           - delete
           - get
           - list
-          - patch
           - update
           - watch
         - apiGroups:
@@ -1275,16 +1271,23 @@ spec:
           - update
         - apiGroups:
           - marin3r.3scale.net
-          - operator.marin3r.3scale.net
           resources:
-          - '*'
+          - envoyconfigs
           verbs:
-          - '*'
+          - get
+          - list
+          - update
+          - watch
+        - apiGroups:
+          - marin3r.3scale.net
+          resources:
+          - envoyconfigs/finalizers
+          verbs:
+          - update
         - apiGroups:
           - operator.marin3r.3scale.net
           resources:
           - discoveryservicecertificates
-          - envoydeployments
           verbs:
           - create
           - delete
@@ -1296,7 +1299,16 @@ spec:
         - apiGroups:
           - operator.marin3r.3scale.net
           resources:
+          - discoveryservicecertificates/finalizers
+          - discoveryservices/finalizers
+          - envoydeployments/finalizers
+          verbs:
+          - update
+        - apiGroups:
+          - operator.marin3r.3scale.net
+          resources:
           - discoveryservicecertificates/status
+          - discoveryservices/status
           - envoydeployments/status
           verbs:
           - get
@@ -1306,16 +1318,11 @@ spec:
           - operator.marin3r.3scale.net
           resources:
           - discoveryservices
+          - envoydeployments
           verbs:
           - get
           - list
           - watch
-        - apiGroups:
-          - operator.marin3r.3scale.net
-          resources:
-          - envoydeployments/finalizers
-          verbs:
-          - update
         - apiGroups:
           - policy
           resources:
@@ -1342,6 +1349,16 @@ spec:
           - update
           - watch
         serviceAccountName: marin3r-controller-manager
+      - rules:
+        - apiGroups:
+          - operator.marin3r.3scale.net
+          resources:
+          - discoveryservices
+          verbs:
+          - get
+          - list
+          - watch
+        serviceAccountName: marin3r-controller-webhook
     strategy: deployment
   installModes:
   - supported: true
@@ -1370,7 +1387,7 @@ spec:
   maturity: alpha
   provider:
     name: Red Hat
-  version: 0.13.6
+  version: 0.13.7-alpha.1
   webhookdefinitions:
   - admissionReviewVersions:
     - v1
@@ -1392,6 +1409,26 @@ spec:
     targetPort: 9443
     type: ValidatingAdmissionWebhook
     webhookPath: /validate-marin3r-3scale-net-v1alpha1-envoyconfig
+  - admissionReviewVersions:
+    - v1
+    containerPort: 443
+    deploymentName: marin3r-controller-webhook
+    failurePolicy: Fail
+    generateName: envoyconfigrevision.marin3r.3scale.net-v1alpha1
+    rules:
+    - apiGroups:
+      - marin3r.3scale.net
+      apiVersions:
+      - v1alpha1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - envoyconfigrevisions
+    sideEffects: None
+    targetPort: 9443
+    type: ValidatingAdmissionWebhook
+    webhookPath: /validate-marin3r-3scale-net-v1alpha1-envoyconfigrevision
   - admissionReviewVersions:
     - v1
     containerPort: 443
