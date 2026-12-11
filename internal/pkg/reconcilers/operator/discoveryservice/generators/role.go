@@ -21,10 +21,30 @@ func (cfg *GeneratorOptions) Role() *rbacv1.Role {
 				Resources: []string{"secrets", "pods"},
 				Verbs:     []string{"get", "list", "watch"},
 			},
+			// The shared lifecycle reconciler persists EnvoyConfig defaults.
 			{
 				APIGroups: []string{marin3rv1alpha1.GroupVersion.Group},
-				Resources: []string{rbacv1.ResourceAll},
-				Verbs:     []string{rbacv1.VerbAll},
+				Resources: []string{"envoyconfigs"},
+				Verbs:     []string{"get", "list", "watch", "update"},
+			},
+			// Revision owner references use blockOwnerDeletion, which requires
+			// update permission on the owning EnvoyConfig's finalizers.
+			{
+				APIGroups: []string{marin3rv1alpha1.GroupVersion.Group},
+				Resources: []string{"envoyconfigs/finalizers"},
+				Verbs:     []string{"update"},
+			},
+			// Revisions are created and retained by the EnvoyConfig controller;
+			// their lifecycle reconciler updates metadata to manage finalizers.
+			{
+				APIGroups: []string{marin3rv1alpha1.GroupVersion.Group},
+				Resources: []string{"envoyconfigrevisions"},
+				Verbs:     []string{"get", "list", "watch", "create", "update", "delete"},
+			},
+			{
+				APIGroups: []string{marin3rv1alpha1.GroupVersion.Group},
+				Resources: []string{"envoyconfigs/status", "envoyconfigrevisions/status"},
+				Verbs:     []string{"get", "update", "patch"},
 			},
 			{
 				APIGroups: []string{discoveryv1.SchemeGroupVersion.Group},
