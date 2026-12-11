@@ -69,6 +69,19 @@ patches:
       kind: RoleBinding
       name: manager-rolebinding
       version: v1
+  # [CUSTOM] The all-namespace webhook needs only readonly DiscoveryService access.
+  - path: custom/clusterrole_patch.yaml
+    target:
+      group: rbac.authorization.k8s.io
+      kind: Role
+      name: webhook-role
+      version: v1
+  - path: custom/clusterrolebinding_patch.yaml
+    target:
+      group: rbac.authorization.k8s.io
+      kind: RoleBinding
+      name: webhook-rolebinding
+      version: v1
 
   # [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER'.
   # Uncomment 'CERTMANAGER' sections in crd/kustomization.yaml to enable the CA injection in the admission webhooks.

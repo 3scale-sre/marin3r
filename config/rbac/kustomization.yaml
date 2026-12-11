@@ -1,12 +1,13 @@
 resources:
-# All RBAC will be applied under this service account in
-# the deployment namespace. You may comment out this resource
-# if your manager will use a service account that exists at
-# runtime. Be sure to update RoleBinding and ClusterRoleBinding
-# subjects if changing service account names.
+# The manager and webhook use separate identities in the deployment namespace.
+# If either service account exists at runtime, omit its resource and update
+# the corresponding RoleBinding and ClusterRoleBinding subjects.
 - service_account.yaml
 - role.yaml
 - role_binding.yaml
+- webhook_service_account.yaml
+- webhook_role.yaml
+- webhook_role_binding.yaml
 - leader_election_role.yaml
 - leader_election_role_binding.yaml
 # The following RBAC configurations are used to protect
