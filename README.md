@@ -65,7 +65,9 @@ MARIN3R can be installed either by using [kustomize](https://kustomize.io/) or b
 
 OLM is installed by default in Openshift 4.x clusters. For any other Kubernetes flavor, check if it is already installed in your cluster. If not, you can easily do so by following the [OLM install guide](https://github.com/operator-framework/operator-lifecycle-manager/blob/master/doc/install/install.md).
 
-Once OLM is installed in your cluster, you can proceed with the operator installation by applying the install manifests. This will create a namespaced install of MARIN3R that will only watch for resources in the `default` namespace, with the operator deployed in the `marin3r-system` namespace. Modify the field `spec.targetNamespaces` of the OperatorGroup resource in `examples/quickstart/olm-install.yaml` to modify the namespaces that MARIN3R will watch. A cluster scoped installation through OLM is currently not supported (check the kustomize based installation for cluster scope installation of the operator).
+Once OLM is installed in your cluster, you can proceed with the operator installation by applying the install manifests. The example deploys MARIN3R in `marin3r-system` and selects only `default` as a managed namespace through the OperatorGroup's `spec.targetNamespaces` in `examples/quickstart/olm-install.yaml`.
+
+The CSV supports all four OLM install modes: `OwnNamespace`, `SingleNamespace`, `MultiNamespace`, and `AllNamespaces`. Select the install namespace, a different namespace, or multiple namespaces with `spec.targetNamespaces`; omit `spec.targetNamespaces` and `spec.selector` to select all namespaces. OLM derives the managed namespace set and corresponding permissions from the OperatorGroup. Both the operator and webhook Deployments read `WATCH_NAMESPACE` from the `olm.targetNamespaces` annotation. Review the OperatorGroup and the delivered InstallPlan/CSV permissions together when choosing the installation's authorization scope.
 
 ```bash
 kubectl apply -f examples/quickstart/olm-install.yaml
@@ -83,7 +85,7 @@ marin3r-controller-webhook-5d4d855859-6972h                       1/1     Runnin
 
 #### **Install using kustomize**
 
-This method will install MARIN3R with cluster scope permissions in your cluster. It requires [cert-manager](https://cert-manager.io/) to be present in the cluster.
+This method requires [cert-manager](https://cert-manager.io/) to be present in the cluster. The direct `config/default` installation intentionally grants cluster-wide manager permissions and watches all namespaces, as does the E2E configuration in `config/test`. These broad defaults support local development and tests that deploy discovery services into arbitrary namespaces; they are not a restricted production installation.
 
 To install cert-manager you can execute the following command in the root directory of this repository:
 
@@ -108,6 +110,16 @@ marin3r-controller-manager-6c45f7675f-cs6dq   2/2     Running   0          31s
 marin3r-controller-webhook-684bf5bbfd-cp2x4   1/1     Running   0          31s
 marin3r-controller-webhook-684bf5bbfd-zdvrk   1/1     Running   0          31s
 ```
+
+#### **Restricting installation scope**
+
+For a restricted installation, prefer an OLM OperatorGroup selecting only the intended managed namespaces. For a direct Kustomize installation, use an overlay that restricts the effective RoleBindings/ClusterRoleBindings to those namespaces **and** sets the same explicit `WATCH_NAMESPACE` value on both the operator and webhook Deployments. Use a single namespace or a comma-separated namespace list; an empty value means all namespaces. Merely changing `WATCH_NAMESPACE` narrows the controller caches, not Kubernetes API authorization, and merely changing a Role to a ClusterRole does not grant access without a binding.
+
+Keep the operator's installation infrastructure separate from its managed namespaces: its service accounts, webhook Service and TLS certificates, and namespace-local leader-election Role/RoleBinding must still work in `marin3r-system` (or the chosen installation namespace), even when that namespace is not selected for application management. The generated discovery-service service account uses a Role and RoleBinding in its own namespace; it does not need cluster-wide access.
+
+Webhook configurations are cluster-scoped and admission matching is independent of `WATCH_NAMESPACE`. Scope all relevant mutating and validating webhook entries to the managed namespaces when restricting an installation, and keep the API server's access to the webhook Service and TLS trust intact. The Pod injector's object label selector is not a namespace boundary. Otherwise requests in unmanaged namespaces can still reach a webhook whose cache or permissions cannot serve them; fail-closed admission can then block those requests. Do not exclude namespaces that require validation or sidecar injection.
+
+See the [operator design](docs/design/operator.md#authorization-and-namespace-scope) for the separation between management, worker, and installation permissions.
 
 ### **Deploy a discovery service**
 
