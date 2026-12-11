@@ -181,7 +181,7 @@ vendor: go.work
 
 ##@ Test
 
-TEST_PKG = ./api/... ./internal/...
+TEST_PKG = ./api/... ./internal/... ./test/e2e/util/...
 COVERPKG = $(shell go list ./... | grep -v test | xargs printf '%s,')
 COVERPROFILE = coverprofile.out
 
@@ -211,16 +211,56 @@ test: go.work manifests generate fmt vet envtest ginkgo ## Run tests.
 fix-cover:
 	tmpfile=$$(mktemp) && grep -v "_generated.deepcopy.go" $(COVERPROFILE) > $${tmpfile} && cat $${tmpfile} > $(COVERPROFILE) && rm -f $${tmpfile}
 
-.PHONY: e2e-test
-e2e-test: export KUBECONFIG = $(PWD)/kubeconfig
-e2e-test: kind-create ## Runs e2e test suite
-	$(MAKE) e2e-envtest-suite
-	-$(MAKE) kind-delete # best effort: rootless podman can fail to tear down its netns on ephemeral CI runners
+# Every lane owns its infrastructure; Go owns candidate builds, installation,
+# namespace allocation and diagnostics. Parallelism is passed only to Ginkgo.
+E2E_PARALLELISM ?= 2
+E2E_RUN_ID := $(if $(E2E_RUN_ID),$(E2E_RUN_ID),$(shell date -u +%Y%m%d-%H%M%S)-$(shell od -An -N4 -tx1 /dev/urandom | tr -d ' \n'))
+override E2E_ARTIFACTS := $(abspath $(if $(E2E_ARTIFACTS),$(E2E_ARTIFACTS),$(TMP)/e2e/$(E2E_RUN_ID)))
+override E2E_KUBECONFIG := $(E2E_ARTIFACTS)/kubeconfig
+E2E_CLUSTER_NAME := $(if $(E2E_CLUSTER_NAME),$(E2E_CLUSTER_NAME),marin3r-e2e-$(E2E_RUN_ID))
+E2E_REGISTRY_NAME := marin3r-e2e-registry-$(E2E_RUN_ID)
+override E2E_INFRA_OWNER := $(shell od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+export E2E_RUN_ID E2E_ARTIFACTS E2E_KUBECONFIG E2E_CLUSTER_NAME CONTAINER_TOOL
+export MARIN3R_E2E_BASELINE_CATALOG
 
-.PHONY: e2e-envtest-suite
-e2e-envtest-suite: export KUBECONFIG = $(PWD)/kubeconfig
-e2e-envtest-suite: container-build kind-load-image ginkgo deploy-test
-	$(GINKGO) $(GINKGO_FLAGS) -procs=$(shell nproc) ./test/e2e/...
+define run-e2e
+	@trap 'status=$$?; trap - EXIT; ./hack/e2e/cluster.sh delete \
+		--kind "$(KIND)" --name "$(E2E_CLUSTER_NAME)" \
+		--registry-name "$(E2E_REGISTRY_NAME)" --artifacts "$(E2E_ARTIFACTS)" \
+		--owner "$(E2E_INFRA_OWNER)" --container-tool "$(CONTAINER_TOOL)" || cleanup_status=$$?; \
+		if [ "$$status" -eq 0 ]; then status=$${cleanup_status:-0}; fi; exit $$status' EXIT; \
+	trap 'exit 130' INT; trap 'exit 143' TERM; \
+	./hack/e2e/cluster.sh create \
+		--kind "$(KIND)" --name "$(E2E_CLUSTER_NAME)" \
+		--kubeconfig "$(E2E_KUBECONFIG)" --artifacts "$(E2E_ARTIFACTS)" --owner "$(E2E_INFRA_OWNER)" \
+		--node-image "kindest/node:$(KIND_K8S_VERSION)" \
+		--registry-name "$(E2E_REGISTRY_NAME)" \
+		--container-tool "$(CONTAINER_TOOL)" $(E2E_OLM_FLAGS); \
+	$(GINKGO) $(filter-out -p,$(GINKGO_FLAGS)) -procs=$(E2E_PARALLELISM) \
+		--json-report="$(E2E_ARTIFACTS)/ginkgo.json" \
+		--junit-report="$(E2E_ARTIFACTS)/junit.xml" $(E2E_SUITE)
+endef
+
+.PHONY: e2e-test e2e-olm-selected e2e-olm-upgrade
+e2e-test e2e-olm-selected e2e-olm-upgrade: export KUBECONFIG = $(E2E_KUBECONFIG)
+e2e-test e2e-olm-selected e2e-olm-upgrade: go.work kind ginkgo kustomize controller-gen
+e2e-test: export E2E_MODE = kustomize
+e2e-test: E2E_SUITE = ./test/e2e/marin3r/...
+e2e-test: ## Run the Kustomize-installed functional e2e lane.
+	$(run-e2e)
+
+e2e-olm-selected e2e-olm-upgrade: operator-sdk opm
+e2e-olm-selected e2e-olm-upgrade: E2E_OLM_FLAGS = --olm --operator-sdk "$(abspath $(OPERATOR_SDK))"
+e2e-olm-selected: export E2E_MODE = olm-selected
+e2e-olm-selected: E2E_SUITE = ./test/e2e/marin3r/...
+e2e-olm-selected: ## Run the OLM selected-namespace functional e2e lane.
+	$(run-e2e)
+
+e2e-olm-upgrade: export E2E_MODE = olm-upgrade
+e2e-olm-upgrade: override E2E_PARALLELISM = 1
+e2e-olm-upgrade: E2E_SUITE = ./test/e2e/upgrade/...
+e2e-olm-upgrade: ## Run the serial stable-to-current OLM upgrade e2e lane.
+	$(run-e2e)
 
 ##@ Build
 
@@ -428,20 +468,12 @@ endef
 .PHONY: operator-sdk
 OPERATOR_SDK = bin/operator-sdk-$(OPERATOR_SDK_RELEASE)
 OPERATOR_SDK_RELEASE = v1.42.3
-operator-sdk: ## Download operator-sdk locally if necessary.
-ifeq (,$(wildcard $(OPERATOR_SDK)))
-ifeq (,$(shell which $(OPERATOR_SDK) 2>/dev/null))
-	@{ \
-	set -e ;\
-	mkdir -p $(dir $(OPERATOR_SDK)) ;\
-	OS=$(shell go env GOOS) && ARCH=$(shell go env GOARCH) && \
-	curl -sSLo $(OPERATOR_SDK) https://github.com/operator-framework/operator-sdk/releases/download/${OPERATOR_SDK_RELEASE}/operator-sdk_$${OS}_$${ARCH};\
-	chmod +x $(OPERATOR_SDK) ;\
-	}
-else
-OPERATOR_SDK = $(shell which $(OPERATOR_SDK))
-endif
-endif
+operator-sdk: $(OPERATOR_SDK) ## Download the pinned operator-sdk locally if necessary.
+$(OPERATOR_SDK):
+	mkdir -p $(dir $(OPERATOR_SDK))
+	OS=$(shell go env GOOS) ARCH=$(shell go env GOARCH); \
+		curl -fsSLo "$(OPERATOR_SDK)" "https://github.com/operator-framework/operator-sdk/releases/download/$(OPERATOR_SDK_RELEASE)/operator-sdk_$${OS}_$${ARCH}"
+	chmod +x "$(OPERATOR_SDK)"
 
 .PHONY: bundle
 bundle: manifests kustomize operator-sdk ## Generate bundle manifests and metadata, then validate generated files.
@@ -465,20 +497,12 @@ bundle-validate: operator-sdk
 .PHONY: opm
 OPM = $(LOCALBIN)/opm-$(OPM_RELEASE)
 OPM_RELEASE = v1.23.0
-opm: ## Download opm locally if necessary.
-ifeq (,$(wildcard $(OPM)))
-ifeq (,$(shell which opm 2>/dev/null))
-	@{ \
-	set -e ;\
-	mkdir -p $(dir $(OPM)) ;\
-	OS=$(shell go env GOOS) && ARCH=$(shell go env GOARCH) && \
-	curl -sSLo $(OPM) https://github.com/operator-framework/operator-registry/releases/download/$(OPM_RELEASE)/$${OS}-$${ARCH}-opm ;\
-	chmod +x $(OPM) ;\
-	}
-else
-OPM = $(shell which $(OPM))
-endif
-endif
+opm: $(OPM) ## Download the pinned opm locally if necessary.
+$(OPM):
+	mkdir -p $(dir $(OPM))
+	OS=$(shell go env GOOS) ARCH=$(shell go env GOARCH); \
+		curl -fsSLo "$(OPM)" "https://github.com/operator-framework/operator-registry/releases/download/$(OPM_RELEASE)/$${OS}-$${ARCH}-opm"
+	chmod +x "$(OPM)"
 
 # A comma-separated list of bundle images (e.g. make catalog-build BUNDLE_IMGS=example.com/operator-bundle:v0.1.0,example.com/operator-bundle:v0.2.0).
 # These images MUST exist in a registry and be pull-able.
@@ -562,46 +586,53 @@ catalog-push: ## Push a catalog image.
 
 ##@ Kind Deployment
 
-export KIND_K8S_VERSION=v1.33.0
-export KIND_EXPERIMENTAL_PROVIDER=$(CONTAINER_TOOL)
+export KIND_K8S_VERSION ?= v1.32.2
+KIND_CLUSTER_NAME ?= marin3r
+KIND_KUBECONFIG ?= $(CURDIR)/kubeconfig
+ifeq ($(CONTAINER_TOOL),podman)
+export KIND_EXPERIMENTAL_PROVIDER=podman
+endif
 
 .PHONY: kind-create
-kind-create: export KUBECONFIG = $(PWD)/kubeconfig
-kind-create: container-build kind ## Runs a k8s kind cluster with a local registry in "localhost:5000" and ports 1080 and 1443 exposed to the host
-	$(KIND) create cluster --wait 5m --config test/kind.yaml --image kindest/node:v1.27.10
+kind-create: export KUBECONFIG = $(KIND_KUBECONFIG)
+kind-create: container-build kind ## Create the stable developer cluster and load the test image.
+	$(KIND) create cluster \
+		--name $(KIND_CLUSTER_NAME) \
+		--kubeconfig $(KIND_KUBECONFIG) \
+		--wait 5m \
+		--config test/kind.yaml \
+		--image kindest/node:$(KIND_K8S_VERSION)
 	$(MAKE) deploy-cert-manager
 	$(MAKE) kind-load-image
 
-.PHONY: kind-delete
-kind-deploy: export KUBECONFIG = $(PWD)/kubeconfig
-kind-deploy: manifests kustomize ## Deploy operator to the Kind K8s cluster
+.PHONY: kind-deploy
+kind-deploy: export KUBECONFIG = $(KIND_KUBECONFIG)
+kind-deploy: manifests kustomize ## Deploy operator to the Kind K8s cluster.
 	$(KUSTOMIZE) build config/test | $(KUBECTL) apply -f -
 
 .PHONY: kind-undeploy
-kind-undeploy: export KUBECONFIG = $(PWD)/kubeconfig
-kind-undeploy: ## Undeploy controller from the Kind K8s cluster
+kind-undeploy: export KUBECONFIG = $(KIND_KUBECONFIG)
+kind-undeploy: ## Undeploy controller from the Kind K8s cluster.
 	$(KUSTOMIZE) build config/test | $(KUBECTL) delete -f -
 
 .PHONY: kind-load-image
-kind-load-image: export KUBECONFIG = $(PWD)/kubeconfig
-kind-load-image: kind ## Load the marin3r:test image into the cluster
-	tmpfile=$$(mktemp) && \
-		$(CONTAINER_TOOL) save -o $${tmpfile} $(IMAGE_TAG_BASE):test && \
-		$(KIND) load image-archive $${tmpfile} --name kind && \
-		rm $${tmpfile}
+kind-load-image: export KUBECONFIG = $(KIND_KUBECONFIG)
+kind-load-image: kind ## Load the existing test image into the developer cluster.
+	@tmpfile=$$(mktemp); trap 'rm -f "$$tmpfile"' EXIT; \
+		$(CONTAINER_TOOL) save -o "$${tmpfile}" $(IMAGE_TAG_BASE):test; \
+		$(KIND) load image-archive "$${tmpfile}" --name $(KIND_CLUSTER_NAME)
 
 .PHONY: kind-refresh-image
-kind-refresh-image: export KUBECONFIG = ${PWD}/kubeconfig
-kind-refresh-image: manifests kind container-build ## Reloads the image into the K8s cluster and deletes the old pods
+kind-refresh-image: export KUBECONFIG = $(KIND_KUBECONFIG)
+kind-refresh-image: manifests kind container-build ## Reload the image and delete the old pods.
 	$(MAKE) kind-load-image
 	$(KUBECTL) -n marin3r-system delete pod -l control-plane=controller-manager
 	$(KUBECTL) -n marin3r-system delete pod -l control-plane=controller-webhook
 	$(KUBECTL) -n default delete pod -l app.kubernetes.io/component=discovery-service
 
 .PHONY: kind-delete
-kind-delete: ## Deletes the kind cluster and the registry
-kind-delete: kind
-	$(KIND) delete cluster
+kind-delete: kind ## Delete the stable developer kind cluster.
+	$(KIND) delete cluster --name $(KIND_CLUSTER_NAME)
 
 ##@ Release
 

@@ -16,27 +16,26 @@ limitations under the License.
 package e2e
 
 import (
+	"context"
+	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/3scale-sre/marin3r/api/envoy/defaults"
-	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
 	operatorv1alpha1 "github.com/3scale-sre/marin3r/api/operator.marin3r/v1alpha1"
+	testutil "github.com/3scale-sre/marin3r/test/e2e/util"
 	"github.com/go-logr/logr"
 	"github.com/goombaio/namegenerator"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 )
 
 const (
-	targetNamespace   string = "default"
 	envoyListenerPort uint32 = 8080
 	// From v1.17.0 forwards only v3 API is supported
 	envoyVersionV3 string = defaults.EnvoyRelease
@@ -45,13 +44,30 @@ const (
 var (
 	cfg           *rest.Config
 	k8sClient     client.Client
-	testEnv       *envtest.Environment
+	run           *testutil.Run
 	nameGenerator namegenerator.Generator
 	logger        logr.Logger
 	ds            *operatorv1alpha1.DiscoveryService
 	timeout       time.Duration = 300 * time.Second
 	poll          time.Duration = 5 * time.Second
+	cleanup       cleanupTracker
 )
+
+// Every spec runs in the workload namespace exclusively assigned to this Ginkgo
+// process, and must leave no test-owned roots behind for the next spec.
+var _ = BeforeEach(func() {
+	cleanup.reset()
+})
+
+var _ = AfterEach(func() {
+	if CurrentSpecReport().Failed() {
+		collectDiagnostics(context.Background())
+	}
+	if run == nil || k8sClient == nil {
+		return
+	}
+	cleanup.cleanup(context.Background(), workloadNamespace())
+})
 
 func TestAPIs(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -59,36 +75,51 @@ func TestAPIs(t *testing.T) {
 	RunSpecs(t, "e2e test suite")
 }
 
-var _ = BeforeSuite(func() {
-
-	logger := zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true))
-	logf.SetLogger(logger)
-
-	seed := time.Now().UTC().UnixNano()
-	nameGenerator = namegenerator.NewNameGenerator(seed)
-
-	testEnv = &envtest.Environment{
-		UseExistingCluster: ptr.To(true),
-	}
+var _ = SynchronizedBeforeSuite(func() []byte {
+	logf.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
 
 	var err error
-	cfg, err = testEnv.Start()
+	cfg, k8sClient, err = testutil.NewClient()
+	Expect(err).NotTo(HaveOccurred())
+	suiteConfig, _ := GinkgoConfiguration()
+	run, err = testutil.NewRun(os.Getenv("E2E_MODE"), suiteConfig.ParallelTotal)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = marin3rv1alpha1.AddToScheme(scheme.Scheme)
-	Expect(err).NotTo(HaveOccurred())
-	err = operatorv1alpha1.AddToScheme(scheme.Scheme)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	defer cancel()
+	Expect(run.SetupFunctional(ctx, k8sClient)).To(Succeed())
+
+	data, err := json.Marshal(run)
 	Expect(err).NotTo(HaveOccurred())
 
-	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
-	Expect(err).ToNot(HaveOccurred())
-	Expect(k8sClient).ToNot(BeNil())
+	return data
+}, func(data []byte) {
+	Expect(json.Unmarshal(data, &run)).To(Succeed())
+	var err error
+	cfg, k8sClient, err = testutil.NewClient()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(run.Candidate).NotTo(BeNil())
+	Expect(os.Setenv("MARIN3R_E2E_OPERATOR_IMAGE", run.Candidate.Image)).To(Succeed())
+	validateRunContract()
 
+	logger = zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true))
+	logf.SetLogger(logger)
+	nameGenerator = namegenerator.NewNameGenerator(time.Now().UTC().UnixNano())
 })
 
-var _ = AfterSuite(func() {
-	By("tearing down the test environment")
-
-	err := testEnv.Stop()
-	Expect(err).ToNot(HaveOccurred())
+var _ = SynchronizedAfterSuite(func() {}, func() {
+	collectDiagnostics(context.Background())
 })
+
+func collectDiagnostics(parent context.Context) {
+	if run == nil || cfg == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
+	defer cancel()
+
+	if err := run.Diagnostics(ctx, cfg); err != nil {
+		AddReportEntry("diagnostics-error", err.Error())
+	}
+}
