@@ -32,12 +32,150 @@ jobs:
         run: |
           make test TEST_GH_ACTIONS_OUTPUT=true
 
-  test-e2e:
+  e2e-kustomize:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      E2E_PARALLELISM: "2"
+      # Hosted runners use the supported kind/docker provider; the Makefile
+      # still defaults to podman for local developer runs.
+      CONTAINER_TOOL: docker
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Run e2e tests
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.0"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+
+      - name: Configure disposable runner inotify limit
+        run: |
+          current=$(sysctl -n fs.inotify.max_user_instances)
+          if (( current < 512 )); then
+            printf '%s\n' "$current" >"${RUNNER_TEMP}/marin3r-inotify-original"
+            sudo sysctl -w fs.inotify.max_user_instances=512
+          fi
+
+      - name: Run Kustomize e2e lane
         run: |
           make e2e-test TEST_GH_ACTIONS_OUTPUT=true
+
+      - name: Restore runner inotify limit
+        if: always()
+        run: |
+          if [[ -f "${RUNNER_TEMP}/marin3r-inotify-original" ]]; then
+            sudo sysctl -w "fs.inotify.max_user_instances=$(cat "${RUNNER_TEMP}/marin3r-inotify-original")"
+          fi
+
+      - name: Upload lane artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-kustomize-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tmp/e2e/
+          if-no-files-found: warn
+
+  e2e-olm-selected:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      E2E_PARALLELISM: "2"
+      # Hosted runners use the supported kind/docker provider; the Makefile
+      # still defaults to podman for local developer runs.
+      CONTAINER_TOOL: docker
+      TEST_GH_ACTIONS_OUTPUT: "true"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.0"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+
+      - name: Configure disposable runner inotify limit
+        run: |
+          current=$(sysctl -n fs.inotify.max_user_instances)
+          if (( current < 512 )); then
+            printf '%s\n' "$current" >"${RUNNER_TEMP}/marin3r-inotify-original"
+            sudo sysctl -w fs.inotify.max_user_instances=512
+          fi
+
+      - name: Run OLM selected-namespace lane
+        run: |
+          make e2e-olm-selected
+
+      - name: Restore runner inotify limit
+        if: always()
+        run: |
+          if [[ -f "${RUNNER_TEMP}/marin3r-inotify-original" ]]; then
+            sudo sysctl -w "fs.inotify.max_user_instances=$(cat "${RUNNER_TEMP}/marin3r-inotify-original")"
+          fi
+
+      - name: Upload lane artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-olm-selected-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tmp/e2e/
+          if-no-files-found: warn
+
+  e2e-olm-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      TEST_GH_ACTIONS_OUTPUT: "true"
+      CONTAINER_TOOL: docker
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.0"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+
+      - name: Install upgrade registry prerequisite
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+
+      - name: Configure disposable runner inotify limit
+        run: |
+          current=$(sysctl -n fs.inotify.max_user_instances)
+          if (( current < 512 )); then
+            printf '%s\n' "$current" >"${RUNNER_TEMP}/marin3r-inotify-original"
+            sudo sysctl -w fs.inotify.max_user_instances=512
+          fi
+
+      - name: Run OLM stable-to-current upgrade lane
+        run: |
+          make e2e-olm-upgrade
+
+      - name: Restore runner inotify limit
+        if: always()
+        run: |
+          if [[ -f "${RUNNER_TEMP}/marin3r-inotify-original" ]]; then
+            sudo sysctl -w "fs.inotify.max_user_instances=$(cat "${RUNNER_TEMP}/marin3r-inotify-original")"
+          fi
+
+      - name: Upload lane artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-olm-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tmp/e2e/
+          if-no-files-found: warn

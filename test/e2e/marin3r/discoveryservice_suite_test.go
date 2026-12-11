@@ -21,24 +21,8 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 	var ds *operatorv1alpha1.DiscoveryService
 
 	BeforeEach(func() {
-		// Create a namespace for each block
-		testNamespace = "test-ns-" + nameGenerator.Generate()
-
-		// Add any setup steps that needs to be executed before each test
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-
-		err := k8sClient.Create(context.Background(), ns)
-		Expect(err).ToNot(HaveOccurred())
-
-		n := &corev1.Namespace{}
-		Eventually(func() bool {
-			err := k8sClient.Get(context.Background(), types.NamespacedName{Name: testNamespace}, n)
-
-			return err == nil
-		}, timeout, poll).Should(BeTrue())
+		// Suite setup assigns one namespace exclusively to this Ginkgo process.
+		testNamespace = workloadNamespace()
 
 		By("creating a DiscoveryService instance")
 		ds = &operatorv1alpha1.DiscoveryService{
@@ -48,8 +32,9 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 			},
 			Spec: operatorv1alpha1.DiscoveryServiceSpec{},
 		}
-		err = k8sClient.Create(context.Background(), ds)
+		err := k8sClient.Create(context.Background(), ds)
 		Expect(err).ToNot(HaveOccurred())
+		cleanup.add(ds)
 		Eventually(func() bool {
 			key := types.NamespacedName{Name: "instance", Namespace: testNamespace}
 			err := k8sClient.Get(context.Background(), key, ds)
@@ -57,18 +42,6 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 			return err == nil
 		}, timeout, poll).Should(BeTrue())
 
-	})
-
-	AfterEach(func() {
-
-		// Delete the namespace
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-		logger.Info("Cleanup", "Namespace", testNamespace)
-		err := k8sClient.Delete(context.Background(), ns, client.PropagationPolicy(metav1.DeletePropagationForeground))
-		Expect(err).ToNot(HaveOccurred())
 	})
 
 	Context("DiscoveryService installation and lifecycle", func() {

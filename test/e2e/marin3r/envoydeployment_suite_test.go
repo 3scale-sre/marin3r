@@ -27,24 +27,8 @@ var _ = Describe("EnvoyDeployment", func() {
 	var testNamespace string
 
 	BeforeEach(func() {
-		// Create a namespace for each block
-		testNamespace = "test-ns-" + nameGenerator.Generate()
-
-		// Add any setup steps that needs to be executed before each test
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-
-		err := k8sClient.Create(context.Background(), ns)
-		Expect(err).ToNot(HaveOccurred())
-
-		n := &corev1.Namespace{}
-		Eventually(func() bool {
-			err := k8sClient.Get(context.Background(), types.NamespacedName{Name: testNamespace}, n)
-
-			return err == nil
-		}, timeout, poll).Should(BeTrue())
+		// Suite setup assigns one namespace exclusively to this Ginkgo process.
+		testNamespace = workloadNamespace()
 
 		By("creating a DiscoveryService instance")
 		ds = &operatorv1alpha1.DiscoveryService{
@@ -56,8 +40,9 @@ var _ = Describe("EnvoyDeployment", func() {
 				Debug: ptr.To(true),
 			},
 		}
-		err = k8sClient.Create(context.Background(), ds)
+		err := k8sClient.Create(context.Background(), ds)
 		Expect(err).ToNot(HaveOccurred())
+		cleanup.add(ds)
 
 		Eventually(func() int {
 			dep := &appsv1.Deployment{}
@@ -71,18 +56,6 @@ var _ = Describe("EnvoyDeployment", func() {
 
 			return int(dep.Status.ReadyReplicas)
 		}, timeout, poll).Should(Equal(1))
-	})
-
-	AfterEach(func() {
-
-		// Delete the namespace
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-		logger.Info("Cleanup", "Namespace", testNamespace)
-		err := k8sClient.Delete(context.Background(), ns, client.PropagationPolicy(metav1.DeletePropagationForeground))
-		Expect(err).ToNot(HaveOccurred())
 	})
 
 	Context("Using v3 API", func() {
@@ -113,12 +86,14 @@ var _ = Describe("EnvoyDeployment", func() {
 			Eventually(func() error {
 				return k8sClient.Create(context.Background(), ec)
 			}, timeout, poll).ShouldNot(HaveOccurred())
+			cleanup.add(ec)
 
 			By("creating an nginx Deployment")
 			key = types.NamespacedName{Name: "nginx", Namespace: testNamespace}
 			dep := testutil.GenerateDeployment(key)
 			err := k8sClient.Create(context.Background(), dep)
 			Expect(err).ToNot(HaveOccurred())
+			cleanup.add(dep)
 
 			selector := client.MatchingLabels{testutil.DeploymentLabelKey: testutil.DeploymentLabelValue}
 			Eventually(func() int {
@@ -135,6 +110,7 @@ var _ = Describe("EnvoyDeployment", func() {
 			svc := testutil.GenerateHeadlessService(key)
 			err = k8sClient.Create(context.Background(), svc)
 			Expect(err).ToNot(HaveOccurred())
+			cleanup.add(svc)
 
 			By("creating an EnvoyDeployment")
 			key = types.NamespacedName{Name: "envoy", Namespace: testNamespace}
@@ -154,6 +130,7 @@ var _ = Describe("EnvoyDeployment", func() {
 			Eventually(func() error {
 				return k8sClient.Create(context.Background(), edep)
 			}, timeout, poll).ShouldNot(HaveOccurred())
+			cleanup.add(edep)
 
 			selector = client.MatchingLabels{
 				"app.kubernetes.io/name":       "marin3r",
