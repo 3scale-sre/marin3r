@@ -36,6 +36,8 @@ The mechanism by which configurations get to the discovery service server and ar
 
 - The xDS server gathers statistics of configuration updates accepted or rejected by Envoy clients. When all clients subscribed to a configuration reject an update, the revision is marked `RevisionTainted`. The EnvoyConfig controller rolls back by selecting the most recent eligible, non-tainted tracked revision and reports `Rollback` in `status.cacheState`. If all revisions are tainted, it clears `status.selectedRevision`, reports `RollbackFailed`, and no revision is published; the old selected snapshot is removed. A corrected EnvoyConfig can produce a new eligible revision. Partial rejection does not trigger automatic rollback.
 
+- A tracked historical revision is only eligible for rollback if its `spec.version` is still the hash of its resources, because revision specs were mutable before the admission webhook enforced immutability. Revisions that fail this check are ignored. If the revision that should hold the desired resources already exists with different contents or another owner, the EnvoyConfig controller publishes nothing new, keeps the previously selected revision, and reports the `RevisionConflict` condition with the reason; delete the conflicting revision to recover.
+
 The following image depicts the described process.
 
 ![Discovery service](discovery-service.svg)

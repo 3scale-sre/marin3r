@@ -69,6 +69,8 @@ This controller is responsible for creating certificates matching the spec defin
 
 Certificates are stored as kubernetes Secrets of type `kubernetes.io/tls`.
 
+`spec.secretRef.namespace` must be empty or equal to the DiscoveryServiceCertificate's namespace. A different namespace is never read or written; the controller reports the `InvalidSecretRef` condition and retries with backoff until the reference is corrected.
+
 ### Certificate renewal
 
 The DiscoveryServiceCertificate controller starts trying to reissue a given certificate when the 80% of the certificate's duration has passed. Certificate renewal can be disabled setting `spec.certificateRenewalConfig.enabled: false` in the DiscoveryServiceCertificate resource.
