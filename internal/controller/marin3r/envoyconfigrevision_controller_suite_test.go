@@ -25,6 +25,28 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// publishTestRevision exercises the EnvoyConfig-owned selection path instead
+// of granting publication by writing a revision's own status.
+func publishTestRevision(ecr *marin3rv1alpha1.EnvoyConfigRevision) {
+	ec := &marin3rv1alpha1.EnvoyConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "owner-" + ecr.Name, Namespace: ecr.Namespace},
+		Spec: marin3rv1alpha1.EnvoyConfigSpec{
+			NodeID: ecr.Spec.NodeID, EnvoyAPI: ecr.Spec.EnvoyAPI, Resources: ecr.Spec.Resources,
+		},
+	}
+	Expect(k8sClient.Create(context.Background(), ec)).To(Succeed())
+	Eventually(func() bool {
+		if err := k8sClient.Get(context.Background(), client.ObjectKeyFromObject(ec), ec); err != nil {
+			return false
+		}
+
+		return len(ec.Status.ConfigRevisions) != 0
+	}, 60*time.Second, time.Second).Should(BeTrue())
+	Expect(k8sClient.Get(context.Background(), types.NamespacedName{
+		Namespace: ec.Namespace, Name: fmt.Sprintf("%s-%s-%s", ec.Spec.NodeID, ec.GetEnvoyAPIVersion(), ec.GetEnvoyResourcesVersion()),
+	}, ecr)).To(Succeed())
+}
+
 var _ = Describe("EnvoyConfigRevision controller", func() {
 	var namespace string
 	var nodeID string
@@ -103,26 +125,28 @@ var _ = Describe("EnvoyConfigRevision controller", func() {
 			})
 		})
 
-		When("RevisionPublished condition is true in EnvoyConfigRevision", func() {
+		When("an unselected revision forges its published condition", func() {
+			It("must not publish a snapshot", func() {
+				patch := client.MergeFrom(ecr.DeepCopy())
+				meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
+					Type: marin3rv1alpha1.RevisionPublishedCondition, Status: metav1.ConditionTrue, Reason: "Forged",
+				})
+				Expect(k8sClient.Status().Patch(context.Background(), ecr, patch)).To(Succeed())
+				Consistently(func() error {
+					_, err := ecrV3Reconciler.XdsCache.GetSnapshot(ecr.Spec.NodeID)
+
+					return err
+				}, time.Second, 50*time.Millisecond).Should(HaveOccurred())
+			})
+		})
+
+		When("the owning EnvoyConfig selects a revision", func() {
 
 			It("should update the xDS cache with a new snapshot for the nodeID", func() {
 
-				By("setting ECR RevisionPublished condition to true")
-				ecr = &marin3rv1alpha1.EnvoyConfigRevision{}
-				Eventually(func() error {
-					return k8sClient.Get(context.Background(), types.NamespacedName{Name: "ecr", Namespace: namespace}, ecr)
-				}, 60*time.Second, 5*time.Second).ShouldNot(HaveOccurred())
-
-				patch := client.MergeFrom(ecr.DeepCopy())
-				meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
-					Type:   marin3rv1alpha1.RevisionPublishedCondition,
-					Status: metav1.ConditionTrue,
-					Reason: "test",
-				})
-
-				err := k8sClient.Status().Patch(context.Background(), ecr, patch)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition)).To(BeTrue())
+				By("publishing through the owning EnvoyConfig")
+				publishTestRevision(ecr)
+				var err error
 
 				By("checking that a snapshot for spec.nodeId exists in the v3 xDS cache")
 				var gotV3Snap xdss.Snapshot
@@ -176,16 +200,8 @@ var _ = Describe("EnvoyConfigRevision controller", func() {
 				return k8sClient.Get(context.Background(), types.NamespacedName{Name: "ecr", Namespace: namespace}, ecr)
 			}, 60*time.Second, 5*time.Second).ShouldNot(HaveOccurred())
 
-			By("settign the EnvoyConfigRevision as published")
-			patch := client.MergeFrom(ecr.DeepCopy())
-			meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
-				Type:   marin3rv1alpha1.RevisionPublishedCondition,
-				Status: metav1.ConditionTrue,
-				Reason: "test",
-			})
-			err = k8sClient.Status().Patch(context.Background(), ecr, patch)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition)).To(BeTrue())
+			By("selecting the revision through its owning EnvoyConfig")
+			publishTestRevision(ecr)
 
 			wantSnap := xdss_v3.NewSnapshot().SetResources(envoy.Secret, []envoy.Resource{
 				&envoy_extensions_transport_sockets_tls_v3.Secret{
@@ -295,15 +311,8 @@ var _ = Describe("EnvoyConfigRevision controller", func() {
 		When("resource is deleted", func() {
 
 			BeforeEach(func() {
-				By("setting the published condition in the EnvoyConfigRevision to force execution of the finalizer code")
-				patch := client.MergeFrom(ecr.DeepCopy())
-				meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
-					Type:   marin3rv1alpha1.RevisionPublishedCondition,
-					Status: metav1.ConditionTrue,
-					Reason: "test",
-				})
-				err := k8sClient.Status().Patch(context.Background(), ecr, patch)
-				Expect(err).ToNot(HaveOccurred())
+				By("selecting the revision through its owning EnvoyConfig")
+				publishTestRevision(ecr)
 
 				By("waiting for the EnvoyConfigRevision to get published")
 				Eventually(func() error {
@@ -312,6 +321,10 @@ var _ = Describe("EnvoyConfigRevision controller", func() {
 					return err
 				}, 60*time.Second, 5*time.Second).ShouldNot(HaveOccurred())
 
+				owner := &marin3rv1alpha1.EnvoyConfig{ObjectMeta: metav1.ObjectMeta{
+					Name: metav1.GetControllerOf(ecr).Name, Namespace: ecr.Namespace,
+				}}
+				Expect(k8sClient.Delete(context.Background(), owner)).Should(Succeed())
 				Expect(k8sClient.Delete(context.Background(), ecr)).Should(Succeed())
 			})
 
@@ -395,27 +408,12 @@ var _ = Describe("EnvoyConfigRevision controller", func() {
 		When("resources cannot be loaded", func() {
 			Specify("the EnvoyConfigRevision taints itself", func() {
 
-				By("updating the EnvoyConfigRevision with an incorrect resource")
-				ecr = &marin3rv1alpha1.EnvoyConfigRevision{}
-				key := types.NamespacedName{Name: "ecr", Namespace: namespace}
-				err := k8sClient.Get(context.Background(), key, ecr)
-				Expect(err).ToNot(HaveOccurred())
-				patch := client.MergeFrom(ecr.DeepCopy())
+				By("creating incorrect resources on the owning EnvoyConfig")
 				ecr.Spec.Resources = []marin3rv1alpha1.Resource{
 					{Type: envoy.Cluster, Value: k8sutil.StringtoRawExtension("{\"wrong_key\": \"wrong_value\"}")},
 				}
-				err = k8sClient.Patch(context.Background(), ecr, patch)
-				Expect(err).ToNot(HaveOccurred())
-
-				By("publishing the EnvoyConfigRevision to force it to load the resources")
-				patch = client.MergeFrom(ecr.DeepCopy())
-				meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
-					Type:   marin3rv1alpha1.RevisionPublishedCondition,
-					Status: metav1.ConditionTrue,
-					Reason: "test",
-				})
-				err = k8sClient.Status().Patch(context.Background(), ecr, patch)
-				Expect(err).ToNot(HaveOccurred())
+				publishTestRevision(ecr)
+				key := client.ObjectKeyFromObject(ecr)
 
 				Eventually(func() bool {
 					err := k8sClient.Get(context.Background(), key, ecr)
@@ -427,35 +425,19 @@ var _ = Describe("EnvoyConfigRevision controller", func() {
 
 			Specify("the EnvoyConfigRevision does not taint itself if the resource that failed was a Secret", func() {
 
-				By("updating the EnvoyConfigRevision with an non-existent Secret")
-				ecr = &marin3rv1alpha1.EnvoyConfigRevision{}
-				key := types.NamespacedName{Name: "ecr", Namespace: namespace}
-				err := k8sClient.Get(context.Background(), key, ecr)
-				Expect(err).ToNot(HaveOccurred())
-				patch := client.MergeFrom(ecr.DeepCopy())
+				By("selecting a revision with a non-existent dynamic Secret")
 				ecr.Spec.Resources = []marin3rv1alpha1.Resource{{Type: envoy.Secret, GenerateFromTlsSecret: ptr.To("secret")}}
-				err = k8sClient.Patch(context.Background(), ecr, patch)
-				Expect(err).ToNot(HaveOccurred())
+				publishTestRevision(ecr)
+				key := client.ObjectKeyFromObject(ecr)
 
-				By("publishing the EnvoyConfigRevision to force it to load the resources")
-				patch = client.MergeFrom(ecr.DeepCopy())
-				meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
-					Type:   marin3rv1alpha1.RevisionPublishedCondition,
-					Status: metav1.ConditionTrue,
-					Reason: "test",
-				})
-				err = k8sClient.Status().Patch(context.Background(), ecr, patch)
-				Expect(err).ToNot(HaveOccurred())
+				Consistently(func() bool {
+					Expect(k8sClient.Get(context.Background(), key, ecr)).To(Succeed())
 
-				Eventually(func() bool {
-					err := k8sClient.Get(context.Background(), key, ecr)
-					Expect(err).ToNot(HaveOccurred())
-
-					return meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition)
-				}, 60*time.Second, 5*time.Second).Should(BeTrue())
+					return ecr.Status.IsTainted()
+				}, time.Second, 50*time.Millisecond).Should(BeFalse())
 
 				Expect(meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.ResourcesInSyncCondition)).ToNot(BeTrue())
-				Expect(ecr.Status.IsPublished()).ToNot(BeTrue())
+				Expect(ecr.Status.IsTainted()).ToNot(BeTrue())
 			})
 		})
 	})

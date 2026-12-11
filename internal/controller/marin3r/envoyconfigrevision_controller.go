@@ -19,10 +19,10 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/3scale-sre/basereconciler/reconciler"
-	reconciler_util "github.com/3scale-sre/basereconciler/util"
 	envoy "github.com/3scale-sre/marin3r/api/envoy"
 	envoy_resources "github.com/3scale-sre/marin3r/api/envoy/resources"
 	envoy_serializer "github.com/3scale-sre/marin3r/api/envoy/serializer"
@@ -38,12 +38,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // EnvoyConfigRevisionReconciler reconciles a EnvoyConfigRevision object
@@ -52,10 +54,14 @@ type EnvoyConfigRevisionReconciler struct {
 	XdsCache       xdss.Cache
 	APIVersion     envoy.APIVersion
 	DiscoveryStats *stats.Stats
+	// snapshotOwners records cleanup responsibility, not the revision currently
+	// installed: an owner-selected successor inherits it before publication.
+	snapshotOwners map[string]types.UID
+	publicationMu  sync.Mutex
 }
 
 // Reconcile progresses EnvoyConfigRevision resources to its desired state
-// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigrevisions,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigrevisions,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigrevisions/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="core",namespace=placeholder,resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="discovery.k8s.io",namespace=placeholder,resources=endpointslices,verbs=get;list;watch
@@ -64,27 +70,19 @@ func (r *EnvoyConfigRevisionReconciler) Reconcile(ctx context.Context, req ctrl.
 	ecr := &marin3rv1alpha1.EnvoyConfigRevision{}
 
 	result := r.ManageResourceLifecycle(ctx, req, ecr,
-		// Apply defaults
-		reconciler.WithInitializationFunc(reconciler_util.ResourceDefaulter(ecr)),
-		// convert spec.EnvoyResources to spec.Resources
-		reconciler.WithInMemoryInitializationFunc(func(ctx context.Context, c client.Client, o client.Object) error {
-			if ecr.Spec.EnvoyResources != nil {
-				ecr := o.(*marin3rv1alpha1.EnvoyConfigRevision)
-				if resources, err := (ecr.Spec.EnvoyResources).Resources(ecr.GetSerialization()); err != nil {
-					return err
-				} else {
-					ecr.Spec.Resources = resources
-					ecr.Spec.EnvoyResources = nil
-				}
-			}
-
-			return nil
-		}),
 		// set finalizer
 		reconciler.WithFinalizer(marin3rv1alpha1.EnvoyConfigRevisionFinalizer),
 		// cleanup logic
-		reconciler.WithFinalizationFunc(func(context.Context, client.Client) error {
-			envoyconfigrevision.CleanupLogic(ecr, r.XdsCache, r.DiscoveryStats, logger)
+		reconciler.WithFinalizationFunc(func(ctx context.Context, _ client.Client) error {
+			ec, err := r.owningEnvoyConfig(ctx, ecr)
+			if err != nil {
+				return err
+			}
+
+			if err := r.cleanupRevision(ctx, ecr, ec, logger); err != nil {
+				return err
+			}
+
 			logger.Info("finalized EnvoyConfigRevision resource")
 
 			return nil
@@ -96,17 +94,55 @@ func (r *EnvoyConfigRevisionReconciler) Reconcile(ctx context.Context, req ctrl.
 
 	var vt *marin3rv1alpha1.VersionTracker = nil
 
-	// If this ecr has the RevisionPublishedCondition set to "True" pusblish the resources
-	// to the xds server cache
-	if meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
+	ec, err := r.owningEnvoyConfig(ctx, ecr)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	selected := isSelectedRevision(ecr, ec)
+
+	publicationStatus := metav1.ConditionFalse
+	if selected {
+		publicationStatus = metav1.ConditionTrue
+	}
+
+	publicationChanged := meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
+		Type:               marin3rv1alpha1.RevisionPublishedCondition,
+		Status:             publicationStatus,
+		Reason:             "OwnerSelection",
+		Message:            "Publication follows the owning EnvoyConfig selected revision identity",
+		ObservedGeneration: ecr.Generation,
+	})
+
+	if !selected {
+		if err := r.cleanupRevision(ctx, ecr, ec, logger); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	if selected {
+		r.publicationMu.Lock()
+		defer r.publicationMu.Unlock()
+
 		var err error
+		if err := marin3rv1alpha1.ValidateEnvoyConfigRevisionSpec(ecr.Spec, ecr.Namespace); err != nil {
+			return ctrl.Result{}, r.taintSelf(ctx, ecr, "FailedLoadingResources", err.Error(), logger)
+		}
+
+		resources := ecr.Spec.Resources
+		if ecr.Spec.EnvoyResources != nil {
+			resources, err = ecr.Spec.EnvoyResources.Resources(ecr.GetSerialization())
+			if err != nil {
+				return ctrl.Result{}, r.taintSelf(ctx, ecr, "FailedLoadingResources", err.Error(), logger)
+			}
+		}
 
 		decoder := envoy_serializer.NewResourceUnmarshaller(envoy_serializer.JSON, r.APIVersion)
 
 		cacheReconciler := envoyconfigrevision.NewCacheReconciler(
 			r.Client, r.XdsCache, decoder, envoy_resources.NewGenerator(r.APIVersion), logger)
 
-		vt, err = cacheReconciler.Reconcile(ctx, req.NamespacedName, ecr.Spec.Resources, ecr.Spec.NodeID, ecr.Spec.Version)
+		vt, err = cacheReconciler.Reconcile(ctx, req.NamespacedName, resources, ecr.Spec.NodeID, ecr.Spec.Version)
 
 		// If a type errors.StatusError is returned it means that the config in spec.resources is wrong
 		// and cannot be written into the xDS cache. This is true for any error loading all types of resources
@@ -124,9 +160,17 @@ func (r *EnvoyConfigRevisionReconciler) Reconcile(ctx context.Context, req ctrl.
 				return ctrl.Result{}, err
 			}
 		}
+
+		if err == nil {
+			if r.snapshotOwners == nil {
+				r.snapshotOwners = make(map[string]types.UID)
+			}
+
+			r.snapshotOwners[ecr.Spec.NodeID] = ecr.UID
+		}
 	}
 
-	if ok := envoyconfigrevision.IsStatusReconciled(ecr, vt, r.XdsCache, r.DiscoveryStats); !ok {
+	if ok := envoyconfigrevision.IsStatusReconciled(ecr, vt, r.XdsCache, r.DiscoveryStats); !ok || publicationChanged {
 		if err := r.Client.Status().Update(ctx, ecr); err != nil {
 			logger.Error(err, "unable to update EnvoyConfigRevision status")
 		}
@@ -134,11 +178,102 @@ func (r *EnvoyConfigRevisionReconciler) Reconcile(ctx context.Context, req ctrl.
 		logger.Info("status updated for EnvoyConfigRevision resource")
 	}
 
-	if meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
+	if selected {
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// owningEnvoyConfig resolves authority only from the revision's exact owner UID.
+func (r *EnvoyConfigRevisionReconciler) owningEnvoyConfig(ctx context.Context, ecr *marin3rv1alpha1.EnvoyConfigRevision) (*marin3rv1alpha1.EnvoyConfig, error) {
+	owner := metav1.GetControllerOf(ecr)
+	if owner == nil || owner.APIVersion != marin3rv1alpha1.GroupVersion.String() || owner.Kind != "EnvoyConfig" || owner.UID == "" {
+		return nil, nil
+	}
+
+	ec := &marin3rv1alpha1.EnvoyConfig{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: ecr.Namespace, Name: owner.Name}, ec); err != nil {
+		if errors.IsNotFound(err) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	if ec.UID != owner.UID {
+		return nil, nil
+	}
+
+	return ec, nil
+}
+
+func isSelectedRevision(ecr *marin3rv1alpha1.EnvoyConfigRevision, ec *marin3rv1alpha1.EnvoyConfig) bool {
+	if ec == nil {
+		return false
+	}
+
+	selected := ec.Status.SelectedRevision
+
+	return ec.DeletionTimestamp == nil && ecr.DeletionTimestamp == nil &&
+		ec.Spec.NodeID == ecr.Spec.NodeID && ec.GetEnvoyAPIVersion() == ecr.GetEnvoyAPIVersion() &&
+		selected != nil && selected.Ref.Name == ecr.Name && selected.Ref.Namespace == ecr.Namespace &&
+		selected.Ref.UID != "" && selected.Ref.UID == ecr.UID && selected.Version == ecr.Spec.Version
+}
+
+// Only the revision responsible for this process's snapshot may clear it.
+// A trusted same-node/API successor inherits cleanup responsibility without
+// clearing the cache: ClearSnapshot also discards existing xDS stream watches.
+func (r *EnvoyConfigRevisionReconciler) cleanupRevision(ctx context.Context, ecr *marin3rv1alpha1.EnvoyConfigRevision, ec *marin3rv1alpha1.EnvoyConfig, logger logr.Logger) error {
+	r.publicationMu.Lock()
+	defer r.publicationMu.Unlock()
+
+	if uid, ok := r.snapshotOwners[ecr.Spec.NodeID]; !ok || uid != ecr.UID {
+		return nil
+	}
+
+	if ec != nil && ec.DeletionTimestamp == nil && ec.Spec.NodeID == ecr.Spec.NodeID &&
+		ec.GetEnvoyAPIVersion() == ecr.GetEnvoyAPIVersion() {
+		selected := ec.Status.SelectedRevision
+		if selected != nil && selected.Ref.Namespace == ecr.Namespace && selected.Ref.Name != "" &&
+			selected.Ref.UID != "" && selected.Ref.UID != ecr.UID && selected.Version != "" {
+			successor := &marin3rv1alpha1.EnvoyConfigRevision{}
+
+			err := r.Get(ctx, client.ObjectKey{Namespace: selected.Ref.Namespace, Name: selected.Ref.Name}, successor)
+			if err != nil && !errors.IsNotFound(err) {
+				return fmt.Errorf("resolving selected successor for snapshot handoff: %w", err)
+			}
+
+			owner := metav1.GetControllerOf(successor)
+			if err == nil && owner != nil && owner.APIVersion == marin3rv1alpha1.GroupVersion.String() &&
+				owner.Kind == "EnvoyConfig" && owner.Name == ec.Name && owner.UID == ec.UID &&
+				isSelectedRevision(successor, ec) {
+				r.snapshotOwners[ecr.Spec.NodeID] = successor.UID
+
+				return nil
+			}
+		}
+	}
+
+	envoyconfigrevision.CleanupLogic(ecr, r.XdsCache, r.DiscoveryStats, logger)
+	delete(r.snapshotOwners, ecr.Spec.NodeID)
+
+	return nil
+}
+
+func (r *EnvoyConfigRevisionReconciler) EnvoyConfigEventHandler() handler.EventHandler {
+	// EnqueueRequestsFromMapFunc invokes the mapping for both old and new
+	// objects on update, ensuring both sides of a selection change reconcile.
+	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
+		ec := object.(*marin3rv1alpha1.EnvoyConfig)
+		if ec.Status.SelectedRevision == nil {
+			return nil
+		}
+
+		return []reconcile.Request{{NamespacedName: types.NamespacedName{
+			Namespace: ec.Namespace, Name: ec.Status.SelectedRevision.Ref.Name,
+		}}}
+	})
 }
 
 func (r *EnvoyConfigRevisionReconciler) taintSelf(ctx context.Context, ecr *marin3rv1alpha1.EnvoyConfigRevision,
@@ -205,7 +340,7 @@ func (r *EnvoyConfigRevisionReconciler) SecretsEventHandler() handler.EventHandl
 			}
 
 			ecr := o.(*marin3rv1alpha1.EnvoyConfigRevision)
-			if meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
+			if ecr.Namespace == secret.Namespace {
 				// check if the k8s Secret is relevant for this EnvoyConfigRevision
 				for _, s := range ecr.Spec.Resources {
 					if s.Type == envoy.Secret {
@@ -232,7 +367,7 @@ func (r *EnvoyConfigRevisionReconciler) EndpointSlicesEventHandler() handler.Eve
 			endpointSlice := event.(*discoveryv1.EndpointSlice)
 
 			ecr := o.(*marin3rv1alpha1.EnvoyConfigRevision)
-			if meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
+			if ecr.Namespace == endpointSlice.Namespace {
 				// check if the k8s EndpointSlice is relevant for this EnvoyConfigRevision
 				for _, r := range ecr.Spec.Resources {
 					if r.Type == envoy.Endpoint && r.GenerateFromEndpointSlices != nil {
@@ -261,6 +396,7 @@ func (r *EnvoyConfigRevisionReconciler) SetupWithManager(mgr ctrl.Manager) error
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&marin3rv1alpha1.EnvoyConfigRevision{}).
 		WithEventFilter(filterByAPIVersionPredicate(r.APIVersion, filterByAPIVersion)).
+		Watches(&marin3rv1alpha1.EnvoyConfig{}, r.EnvoyConfigEventHandler()).
 		Watches(&corev1.Secret{}, r.SecretsEventHandler()).
 		Watches(&discoveryv1.EndpointSlice{}, r.EndpointSlicesEventHandler()).
 		Complete(r)

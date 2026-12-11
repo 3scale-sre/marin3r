@@ -146,6 +146,12 @@ func runWebhook(cmd *cobra.Command, args []string) {
 		os.Exit(1)
 	}
 
+	// Register every served EnvoyConfigRevision version (currently v1alpha1).
+	if err = webhookmarin3rv1alpha1.SetupEnvoyConfigRevisionWebhookWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create webhook", "webhook", "EnvoyConfigRevision", "version", "v1alpha1")
+		os.Exit(1)
+	}
+
 	// Register the EnvoyDeployment validating webhook
 	if err = webhookoperatormarin3rv1alpha1.SetupEnvoyDeploymentWebhookWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create webhook", "webhook", "EnvoyDeployment")

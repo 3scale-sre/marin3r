@@ -2,14 +2,17 @@ package reconcilers
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"time"
 
 	"github.com/3scale-sre/marin3r/api/envoy"
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
+	"github.com/3scale-sre/marin3r/api/pkg/util"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfig/filters"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfig/revisions"
 	"github.com/go-logr/logr"
+	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -22,6 +25,10 @@ import (
 const (
 	maxRevisions = 10
 )
+
+// ErrRevisionConflict is returned when the revision that should hold the desired
+// resources already exists but has other contents or another owner.
+var ErrRevisionConflict = stderrors.New("revision conflict")
 
 // RevisionReconciler is a struct with methods to reconcile EnvoyConfig revisions
 type RevisionReconciler struct {
@@ -103,68 +110,85 @@ func (r *RevisionReconciler) GetCacheState() string {
 func (r *RevisionReconciler) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	log := r.logger
 
-	_, err := revisions.Get(ctx, r.client, r.Namespace(),
-		filters.ByNodeID(r.NodeID()), filters.ByVersion(r.DesiredVersion()), filters.ByEnvoyAPI(r.EnvoyAPI()))
-	if err != nil {
-		if revisions.ErrorIsNoMatchesForFilter(err) {
-			ecr := r.newRevisionForCurrentResources()
-			if err := controllerutil.SetControllerReference(r.Instance(), ecr, r.scheme); err != nil {
-				log.Error(err, "unable to SetControllerReference for new EnvoyConfigRevision resource", "Phase", "ReconcileRevisionForCurrentResources")
-
-				return ctrl.Result{}, err
-			}
-
-			if err := r.client.Create(ctx, ecr); err != nil {
-				log.Error(err, "unable to create EnvoyConfigRevision resource", "Phase", "ReconcileRevisionForCurrentResources")
-
-				return ctrl.Result{}, err
-			}
-			// New EnvoyConfigRevision created, trigger a new reconcile loop
-			log.Info("created EnvoyConfigRevision for current resources", "version", r.DesiredVersion())
-
-			return ctrl.Result{RequeueAfter: time.Millisecond}, nil
-		}
-
-		if revisions.ErrorIsMultipleMatchesForFilter(err) {
-			log.Error(err, "found more than one revision that matches current resources", "Phase", "ReconcileRevisionForCurrentResources")
-
-			return ctrl.Result{}, err
-		}
-
+	desired := r.newRevisionForCurrentResources()
+	if err := controllerutil.SetControllerReference(r.Instance(), desired, r.scheme); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	list, err := revisions.List(ctx, r.client, r.Namespace(), filters.ByNodeID(r.NodeID()), filters.ByEnvoyAPI(r.EnvoyAPI()))
+	current := &marin3rv1alpha1.EnvoyConfigRevision{}
+
+	err := r.client.Get(ctx, client.ObjectKeyFromObject(desired), current)
+	if errors.IsNotFound(err) {
+		if err := r.client.Create(ctx, desired); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		return ctrl.Result{RequeueAfter: time.Millisecond}, nil
+	}
+
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// Legacy defaults and resource conversion are read-only normalization.
+	currentSpec := current.Spec
+	currentSpec.EnvoyAPI = ptr.To(current.GetEnvoyAPIVersion())
+
+	if current.Spec.EnvoyResources != nil {
+		resources, err := current.Spec.EnvoyResources.Resources(current.GetSerialization())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+
+		currentSpec.Resources = resources
+		currentSpec.EnvoyResources = nil
+		currentSpec.Serialization = nil
+	}
+
+	if !metav1.IsControlledBy(current, r.ec) || !marin3rv1alpha1.EqualEnvoyConfigRevisionSpec(currentSpec, desired.Spec) {
+		return ctrl.Result{}, fmt.Errorf("%w: revision %s does not match the desired configuration and owner",
+			ErrRevisionConflict, current.Name)
+	}
+
+	list, err := revisions.List(ctx, r.client, r.Namespace())
 	if err != nil {
 		log.Error(err, "unable to list revisions", "Phase", "BuildRevisionList")
 
 		return ctrl.Result{}, err
 	}
 
+	// Labels and owner references are user-controlled. Only the desired contents
+	// or an exact identity previously recorded in our own status may enter history.
+	trusted := list.Items[:0]
+
+	for _, ecr := range list.Items {
+		if ecr.DeletionTimestamp != nil || !metav1.IsControlledBy(&ecr, r.ec) ||
+			ecr.Spec.NodeID != r.NodeID() || ecr.GetEnvoyAPIVersion() != r.EnvoyAPI() {
+			continue
+		}
+
+		if ecr.UID == current.UID && ecr.Name == current.Name {
+			trusted = append(trusted, ecr)
+
+			continue
+		}
+
+		for _, ref := range r.ec.Status.ConfigRevisions {
+			if ref.Ref.UID != "" && ref.Ref.UID == ecr.UID && ref.Ref.Name == ecr.Name &&
+				ref.Ref.Namespace == ecr.Namespace && ref.Version == ecr.Spec.Version &&
+				versionMatchesContents(&ecr) {
+				trusted = append(trusted, ecr)
+
+				break
+			}
+		}
+	}
+
+	list.Items = trusted
+
 	r.revisionList = revisions.SortByPublication(r.DesiredVersion(), list)
 	publishedVersion, cacheState := r.getVersionToPublish()
 	r.cacheState = &cacheState
 	r.publishedVersion = &publishedVersion
-
-	shouldBeTrue, shouldBeFalse := r.isRevisionPublishedConditionReconciled(r.PublishedVersion())
-
-	for _, ecr := range shouldBeFalse {
-		if err := r.client.Status().Update(ctx, &ecr); err != nil {
-			log.Error(err, "unable to update revision", "Phase", "UnpublishOldRevisions", "Name/Namespace", client.ObjectKeyFromObject(&ecr))
-
-			return ctrl.Result{}, err
-		}
-	}
-
-	if shouldBeTrue != nil {
-		if err := r.client.Status().Update(ctx, shouldBeTrue); err != nil {
-			log.Error(err, "unable to update revision", "Phase", "PublishNewRevision", "Name/Namespace", client.ObjectKeyFromObject(shouldBeTrue))
-
-			return ctrl.Result{}, err
-		}
-
-		log.Info("updated the published EnvoyConfigRevision", "Namespace/Name", client.ObjectKeyFromObject(shouldBeTrue))
-	}
 
 	shouldBeDeleted := r.isRevisionRetentionReconciled(maxRevisions)
 	for _, ecr := range shouldBeDeleted {
@@ -180,6 +204,36 @@ func (r *RevisionReconciler) Reconcile(ctx context.Context) (ctrl.Result, error)
 	log.Info(fmt.Sprintf("CacheState is %s after revision reconcile", cacheState))
 
 	return ctrl.Result{}, nil
+}
+
+// versionMatchesContents reports whether a revision's version is the hash of its
+// resources. Revision specs were mutable before the admission webhook enforced
+// immutability, so a tracked identity alone does not prove the contents are the
+// ones that were originally recorded.
+func versionMatchesContents(ecr *marin3rv1alpha1.EnvoyConfigRevision) bool {
+	resources := ecr.Spec.Resources
+
+	if ecr.Spec.EnvoyResources != nil {
+		converted, err := ecr.Spec.EnvoyResources.Resources(ecr.GetSerialization())
+		if err != nil {
+			return false
+		}
+
+		resources = converted
+	}
+
+	if util.Hash(resources) == ecr.Spec.Version {
+		return true
+	}
+
+	// Empty resource lists are omitted on persistence, so a revision created
+	// from an empty (non-nil) list is read back with a nil one.
+	if len(resources) == 0 {
+		return util.Hash([]marin3rv1alpha1.Resource(nil)) == ecr.Spec.Version ||
+			util.Hash([]marin3rv1alpha1.Resource{}) == ecr.Spec.Version
+	}
+
+	return false
 }
 
 // getVersionToPublish takes an EnvoyConfigRevisionList and returns the version that should be
@@ -210,39 +264,6 @@ func (r *RevisionReconciler) getVersionToPublish() (string, string) {
 	return versionToPublish, marin3rv1alpha1.InSyncState
 }
 
-// isRevisionPublishedConditionReconciled returns the revisions that need the RevisionPublished condition reconciled.
-// As the first return value returns the EnvoyConfigRevision that needs the condition set to true, nil if update
-// not required. As the second return value returns a list of the EnvoyConfigRevisions that need the condition
-// set to false, nil if no revision needs update.
-func (r *RevisionReconciler) isRevisionPublishedConditionReconciled(versionToPublish string) (*marin3rv1alpha1.EnvoyConfigRevision,
-	[]marin3rv1alpha1.EnvoyConfigRevision) {
-	var shouldBeTrue *marin3rv1alpha1.EnvoyConfigRevision = nil
-
-	shouldBeFalse := []marin3rv1alpha1.EnvoyConfigRevision{}
-
-	for _, ecr := range r.revisionList.Items {
-		if ecr.Spec.Version != versionToPublish && meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
-			meta.RemoveStatusCondition(&ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition)
-			shouldBeFalse = append(shouldBeFalse, ecr)
-		} else if ecr.Spec.Version == versionToPublish && !meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
-			meta.SetStatusCondition(&ecr.Status.Conditions, metav1.Condition{
-				Type:    marin3rv1alpha1.RevisionPublishedCondition,
-				Status:  metav1.ConditionTrue,
-				Reason:  "VersionPublished",
-				Message: fmt.Sprintf("Version '%s' has been published", versionToPublish),
-			})
-
-			shouldBeTrue = ecr.DeepCopy()
-		}
-	}
-
-	if len(shouldBeFalse) == 0 {
-		shouldBeFalse = nil
-	}
-
-	return shouldBeTrue, shouldBeFalse
-}
-
 // isRevisionRetentionReconciled removes items from the revisionList until the list holds the number of items
 // determined by the 'retention' parameter
 func (r *RevisionReconciler) isRevisionRetentionReconciled(retention int) []marin3rv1alpha1.EnvoyConfigRevision {
@@ -250,20 +271,20 @@ func (r *RevisionReconciler) isRevisionRetentionReconciled(retention int) []mari
 	revisionList := &(r.GetRevisionList().Items)
 
 	for len(*revisionList) > retention {
-		toBeDeleted = append(toBeDeleted, popRevision(revisionList))
+		index := 0
+		if r.publishedVersion != nil && (*revisionList)[index].Spec.Version == *r.publishedVersion {
+			index++
+		}
+
+		if index >= len(*revisionList) {
+			break
+		}
+
+		toBeDeleted = append(toBeDeleted, (*revisionList)[index])
+		*revisionList = append((*revisionList)[:index], (*revisionList)[index+1:]...)
 	}
 
 	return toBeDeleted
-}
-
-// popRevision removes an EnvoyConfigRevision from a list of EnvoyConfigRevision resources, starting from
-// the lowest index in the slice. The removed element is returned as a return value and the list is
-// modified "in place".
-func popRevision(list *[]marin3rv1alpha1.EnvoyConfigRevision) marin3rv1alpha1.EnvoyConfigRevision {
-	item := (*list)[0]
-	*list = (*list)[1:]
-
-	return item
 }
 
 // newRevisionForCurrentResources generates an EnvoyConfigRevision resource for the current

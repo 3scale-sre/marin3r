@@ -19,6 +19,21 @@ func IsStatusReconciled(ec *marin3rv1alpha1.EnvoyConfig, cacheState, publishedVe
 		ok = false
 	}
 
+	var selected *marin3rv1alpha1.ConfigRevisionRef
+
+	for idx := len(revisionList) - 1; idx >= 0; idx-- {
+		if revisionList[idx].Version == publishedVersion {
+			selected = &revisionList[idx]
+
+			break
+		}
+	}
+
+	if !reflect.DeepEqual(ec.Status.SelectedRevision, selected) {
+		ec.Status.SelectedRevision = selected
+		ok = false
+	}
+
 	desiredVersion := ec.GetEnvoyResourcesVersion()
 
 	if ec.Status.PublishedVersion == nil || *ec.Status.PublishedVersion != publishedVersion {
@@ -38,6 +53,19 @@ func IsStatusReconciled(ec *marin3rv1alpha1.EnvoyConfig, cacheState, publishedVe
 
 	if ec.Status.Conditions == nil {
 		ec.Status.Conditions = []metav1.Condition{}
+		ok = false
+	}
+
+	// A reconcile that reaches the status calculation found the desired revision
+	// consistent, so any previous conflict is resolved.
+	if meta.IsStatusConditionTrue(ec.Status.Conditions, marin3rv1alpha1.RevisionConflictCondition) {
+		meta.SetStatusCondition(&ec.Status.Conditions, metav1.Condition{
+			Type:    marin3rv1alpha1.RevisionConflictCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  "NoConflict",
+			Message: "The revision for the desired resources matches the desired configuration and owner",
+		})
+
 		ok = false
 	}
 
@@ -111,4 +139,22 @@ func generateRevisionList(list *marin3rv1alpha1.EnvoyConfigRevisionList) []marin
 	}
 
 	return revisionList
+}
+
+// SetRevisionConflict records that the revision for the desired resources cannot be
+// used. It returns true if the status changed and needs to be persisted.
+func SetRevisionConflict(ec *marin3rv1alpha1.EnvoyConfig, message string) bool {
+	if cond := meta.FindStatusCondition(ec.Status.Conditions, marin3rv1alpha1.RevisionConflictCondition); cond != nil &&
+		cond.Status == metav1.ConditionTrue && cond.Message == message {
+		return false
+	}
+
+	meta.SetStatusCondition(&ec.Status.Conditions, metav1.Condition{
+		Type:    marin3rv1alpha1.RevisionConflictCondition,
+		Status:  metav1.ConditionTrue,
+		Reason:  "DesiredRevisionConflict",
+		Message: message,
+	})
+
+	return true
 }

@@ -1,84 +1,102 @@
 package generators
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
-	"time"
 
-	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
-	operatorv1alpha1 "github.com/3scale-sre/marin3r/api/operator.marin3r/v1alpha1"
-	"github.com/google/go-cmp/cmp"
-	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
-func TestGeneratorOptions_Role(t *testing.T) {
-	type args struct {
-		hash string
+// managerRole loads the operator Role generated from the kubebuilder RBAC markers.
+func managerRole(t *testing.T) *rbacv1.Role {
+	t.Helper()
+
+	f, err := os.Open(filepath.Join("..", "..", "..", "..", "..", "..", "config", "rbac", "role.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	role := &rbacv1.Role{}
+	if err := yaml.NewYAMLOrJSONDecoder(f, 4096).Decode(role); err != nil {
+		t.Fatal(err)
 	}
 
-	tests := []struct {
-		name string
-		opts GeneratorOptions
-		args args
-		want *rbacv1.Role
-	}{
-		{"Generates a Role",
-			GeneratorOptions{
-				InstanceName:                      "test",
-				Namespace:                         "default",
-				RootCertificateNamePrefix:         "ca-cert",
-				RootCertificateCommonNamePrefix:   "test",
-				RootCertificateDuration:           10 * time.Second, // 3 years
-				ServerCertificateNamePrefix:       "server-cert",
-				ServerCertificateCommonNamePrefix: "test",
-				ServerCertificateDuration:         10 * time.Second, // 90 days,
-				ClientCertificateDuration:         10 * time.Second,
-				XdsServerPort:                     1000,
-				MetricsServerPort:                 1001,
-				ServiceType:                       operatorv1alpha1.ClusterIPType,
-				DeploymentImage:                   "test:latest",
-				DeploymentResources:               corev1.ResourceRequirements{},
-				Debug:                             true,
-			},
-			args{hash: "hash"},
-			&rbacv1.Role{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "marin3r-test",
-					Namespace: "default",
-					Labels: map[string]string{
-						"app.kubernetes.io/name":       "marin3r",
-						"app.kubernetes.io/managed-by": "marin3r-operator",
-						"app.kubernetes.io/component":  "discovery-service",
-						"app.kubernetes.io/instance":   "test",
-					},
-				},
-				Rules: []rbacv1.PolicyRule{
-					{
-						APIGroups: []string{corev1.SchemeGroupVersion.Group},
-						Resources: []string{"secrets", "pods"},
-						Verbs:     []string{"get", "list", "watch"},
-					},
-					{
-						APIGroups: []string{marin3rv1alpha1.GroupVersion.Group},
-						Resources: []string{rbacv1.ResourceAll},
-						Verbs:     []string{rbacv1.VerbAll},
-					},
-					{
-						APIGroups: []string{discoveryv1.SchemeGroupVersion.Group},
-						Resources: []string{"endpointslices"},
-						Verbs:     []string{"get", "list", "watch"},
-					},
-				},
-			},
-		},
+	if role.Kind != "Role" || len(role.Rules) == 0 {
+		t.Fatalf("unexpected content in config/rbac/role.yaml: kind=%q rules=%d", role.Kind, len(role.Rules))
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(tt.opts.Role(), tt.want); len(diff) > 0 {
-				t.Errorf("GeneratorOptions.Role() DIFF:\n %v", diff)
+
+	return role
+}
+
+func matches(set []string, v string) bool {
+	for _, s := range set {
+		if s == v || s == rbacv1.ResourceAll {
+			return true
+		}
+	}
+
+	return false
+}
+
+// grants reports whether any rule grants verb on group/resource.
+func grants(rules []rbacv1.PolicyRule, group, resource, verb string) bool {
+	for _, r := range rules {
+		if len(r.ResourceNames) == 0 && len(r.NonResourceURLs) == 0 &&
+			matches(r.APIGroups, group) && matches(r.Resources, resource) && matches(r.Verbs, verb) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hasWildcard(rules []rbacv1.PolicyRule) (rbacv1.PolicyRule, bool) {
+	for _, r := range rules {
+		for _, set := range [][]string{r.APIGroups, r.Resources, r.Verbs} {
+			for _, v := range set {
+				if v == rbacv1.ResourceAll {
+					return r, true
+				}
 			}
-		})
+		}
+	}
+
+	return rbacv1.PolicyRule{}, false
+}
+
+// Kubernetes only lets the operator create the worker Role if the operator
+// itself holds every permission in it (it has no bind or escalate verbs), so the
+// operator's markers must always be a superset of the generated worker Role.
+func TestWorkerRoleIsDelegableByOperator(t *testing.T) {
+	manager := managerRole(t).Rules
+	worker := (&GeneratorOptions{InstanceName: "test", Namespace: "default"}).Role().Rules
+
+	for _, rule := range worker {
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				for _, verb := range rule.Verbs {
+					if !grants(manager, group, resource, verb) {
+						t.Errorf("operator role does not hold %q on %q/%q, so it cannot grant it to the discovery service: "+
+							"add a kubebuilder rbac marker to the DiscoveryService controller and run make manifests",
+							verb, group, resource)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestRolesHaveNoWildcards(t *testing.T) {
+	worker := (&GeneratorOptions{InstanceName: "test", Namespace: "default"}).Role().Rules
+
+	if rule, found := hasWildcard(worker); found {
+		t.Errorf("discovery service Role grants a wildcard: %v", rule)
+	}
+
+	if rule, found := hasWildcard(managerRole(t).Rules); found {
+		t.Errorf("operator Role grants a wildcard: %v", rule)
 	}
 }

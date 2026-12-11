@@ -1,0 +1,16 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: webhook-role
+  namespace: placeholder
+rules:
+# Pod injection resolves DiscoveryServices through the controller-runtime cache.
+# Validators use only admission objects, and TLS certificates are mounted files.
+- apiGroups:
+  - operator.marin3r.3scale.net
+  resources:
+  - discoveryservices
+  verbs:
+  - get
+  - list
+  - watch

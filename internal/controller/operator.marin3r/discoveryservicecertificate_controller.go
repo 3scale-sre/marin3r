@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/3scale-sre/basereconciler/reconciler"
 	reconciler_util "github.com/3scale-sre/basereconciler/util"
@@ -38,6 +39,7 @@ type DiscoveryServiceCertificateReconciler struct {
 
 // +kubebuilder:rbac:groups=operator.marin3r.3scale.net,namespace=placeholder,resources=discoveryservicecertificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=operator.marin3r.3scale.net,namespace=placeholder,resources=discoveryservicecertificates/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=operator.marin3r.3scale.net,namespace=placeholder,resources=discoveryservicecertificates/finalizers,verbs=update
 // +kubebuilder:rbac:groups="core",namespace=placeholder,resources=secrets,verbs=get;list;watch;create;update;patch
 
 func (r *DiscoveryServiceCertificateReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -57,6 +59,16 @@ func (r *DiscoveryServiceCertificateReconciler) Reconcile(ctx context.Context, r
 	certificateReconciler := discoveryservicecertificate.NewCertificateReconciler(r.Client, r.Scheme, dsc, provider, log)
 
 	reconcilerResult, err := certificateReconciler.Reconcile(ctx)
+	if errors.Is(err, marin3r_provider.ErrSecretRefNamespace) {
+		if discoveryservicecertificate.SetInvalidSecretRef(dsc, err.Error()) {
+			if updateErr := r.Client.Status().Update(ctx, dsc); updateErr != nil {
+				log.Error(updateErr, "unable to update DiscoveryServiceCertificate status")
+			}
+		}
+
+		return reconcilerResult, err
+	}
+
 	if !reconcilerResult.IsZero() || err != nil {
 		return reconcilerResult, err
 	}

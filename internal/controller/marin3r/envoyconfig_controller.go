@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/3scale-sre/basereconciler/reconciler"
 	reconciler_util "github.com/3scale-sre/basereconciler/util"
@@ -34,10 +35,10 @@ type EnvoyConfigReconciler struct {
 }
 
 // Reconcile progresses EnvoyConfig resources to its desired state
-// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigs,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigs/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigrevisions,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigrevisions/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigs/finalizers,verbs=update
+// +kubebuilder:rbac:groups=marin3r.3scale.net,namespace=placeholder,resources=envoyconfigrevisions,verbs=get;list;watch;create;delete
 
 func (r *EnvoyConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	ctx, logger := r.Logger(ctx, "name", req.Name, "namespace", req.Namespace)
@@ -72,6 +73,17 @@ func (r *EnvoyConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	)
 
 	reconcilerResult, err := revisionReconciler.Reconcile(ctx)
+	if errors.Is(err, envoyconfig.ErrRevisionConflict) {
+		// Surface the conflict; the previously selected revision stays published.
+		if envoyconfig.SetRevisionConflict(ec, err.Error()) {
+			if updateErr := r.Client.Status().Update(ctx, ec); updateErr != nil {
+				logger.Error(updateErr, "unable to update EnvoyConfig status")
+			}
+		}
+
+		return reconcilerResult, err
+	}
+
 	if !reconcilerResult.IsZero() || err != nil {
 		return reconcilerResult, err
 	}

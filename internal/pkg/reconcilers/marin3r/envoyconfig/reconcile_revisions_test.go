@@ -2,18 +2,18 @@ package reconcilers
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	envoy "github.com/3scale-sre/marin3r/api/envoy"
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
-	apiutil "github.com/3scale-sre/marin3r/api/pkg/util"
+	"github.com/3scale-sre/marin3r/api/pkg/util"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfig/filters"
 	k8sutil "github.com/3scale-sre/marin3r/internal/pkg/util/k8s"
 	"github.com/go-logr/logr"
 	"github.com/go-test/deep"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -362,142 +362,73 @@ func TestRevisionReconciler_GetCacheState(t *testing.T) {
 }
 
 func TestRevisionReconciler_Reconcile(t *testing.T) {
-	type fields struct {
-		ctx    context.Context
-		logger logr.Logger
-		client client.Client
-		scheme *runtime.Scheme
-		ec     *marin3rv1alpha1.EnvoyConfig
-	}
-
 	tests := []struct {
 		name    string
-		fields  fields
-		want    ctrl.Result
+		mutate  func(*marin3rv1alpha1.EnvoyConfigRevision)
 		wantErr bool
 	}{
-		{
-			name: "Creates a new EnvoyConfigRevision, no error and requeue",
-			fields: fields{
-				ctx:    context.TODO(),
-				logger: ctrl.Log.WithName("test"),
-				client: fake.NewClientBuilder().WithScheme(s).Build(),
-				scheme: s,
-				ec: &marin3rv1alpha1.EnvoyConfig{
-					TypeMeta:   metav1.TypeMeta{Kind: "EnvoyConfig", APIVersion: "v1alpha1"},
-					ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test"},
-					Spec: marin3rv1alpha1.EnvoyConfigSpec{
-						NodeID:    "node",
-						Resources: []marin3rv1alpha1.Resource{},
-					},
-				},
-			},
-			want:    ctrl.Result{RequeueAfter: time.Millisecond},
-			wantErr: false,
-		},
-		{
-			name: "Multiple EnvoyConfigRevision for current version, error and requeue",
-			fields: fields{
-				ctx:    context.TODO(),
-				logger: ctrl.Log.WithName("test"),
-				client: fake.NewClientBuilder().WithScheme(s).WithObjects(
-					&marin3rv1alpha1.EnvoyConfigRevision{
-						TypeMeta: metav1.TypeMeta{Kind: "EnvoyConfigRevision", APIVersion: "v1alpha1"},
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "ecr1", Namespace: "test",
-							Labels: map[string]string{
-								filters.NodeIDTag:   "node",
-								filters.EnvoyAPITag: envoy.APIv3.String(),
-								filters.VersionTag:  apiutil.Hash([]marin3rv1alpha1.Resource{}),
-							},
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{},
-					},
-					&marin3rv1alpha1.EnvoyConfigRevision{
-						TypeMeta: metav1.TypeMeta{Kind: "EnvoyConfigRevision", APIVersion: "v1alpha1"},
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "ecr2", Namespace: "test",
-							Labels: map[string]string{
-								filters.NodeIDTag:   "node",
-								filters.EnvoyAPITag: envoy.APIv3.String(),
-								filters.VersionTag:  apiutil.Hash([]marin3rv1alpha1.Resource{}),
-							},
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{},
-					},
-				).
-					WithStatusSubresource(&marin3rv1alpha1.EnvoyConfig{}).
-					WithStatusSubresource(&marin3rv1alpha1.EnvoyConfigRevision{}).
-					Build(),
-				scheme: s,
-				ec: &marin3rv1alpha1.EnvoyConfig{
-					TypeMeta:   metav1.TypeMeta{Kind: "EnvoyConfig", APIVersion: "v1alpha1"},
-					ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test"},
-					Spec: marin3rv1alpha1.EnvoyConfigSpec{
-						NodeID:    "node",
-						EnvoyAPI:  ptr.To(envoy.APIv3),
-						Resources: []marin3rv1alpha1.Resource{},
-					},
-				},
-			},
-			want:    ctrl.Result{},
-			wantErr: true,
-		},
-		{
-			name: "EnvoyConfigRevision exists for current version, reconcile without error or requeue",
-			fields: fields{
-				ctx:    context.TODO(),
-				logger: ctrl.Log.WithName("test"),
-				client: fake.NewClientBuilder().WithScheme(s).WithObjects(
-					&marin3rv1alpha1.EnvoyConfigRevision{
-						TypeMeta: metav1.TypeMeta{Kind: "EnvoyConfigRevision", APIVersion: "v1alpha1"},
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "ecr1", Namespace: "test",
-							Labels: map[string]string{
-								filters.NodeIDTag:   "node",
-								filters.EnvoyAPITag: envoy.APIv3.String(),
-								filters.VersionTag:  apiutil.Hash([]marin3rv1alpha1.Resource{}),
-							},
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{},
-					},
-				).
-					WithStatusSubresource(&marin3rv1alpha1.EnvoyConfig{}).
-					WithStatusSubresource(&marin3rv1alpha1.EnvoyConfigRevision{}).
-					Build(),
-				scheme: s,
-				ec: &marin3rv1alpha1.EnvoyConfig{
-					TypeMeta:   metav1.TypeMeta{Kind: "EnvoyConfig", APIVersion: "v1alpha1"},
-					ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test"},
-					Spec: marin3rv1alpha1.EnvoyConfigSpec{
-						NodeID:    "node",
-						EnvoyAPI:  ptr.To(envoy.APIv3),
-						Resources: []marin3rv1alpha1.Resource{},
-					},
-				},
-			},
-			want:    ctrl.Result{},
-			wantErr: false,
-		},
+		{name: "matching desired contents"},
+		{name: "legacy unset API read without mutation", mutate: func(ecr *marin3rv1alpha1.EnvoyConfigRevision) { ecr.Spec.EnvoyAPI = nil }},
+		{name: "forged desired version with different contents", mutate: func(ecr *marin3rv1alpha1.EnvoyConfigRevision) {
+			ecr.Spec.Resources = []marin3rv1alpha1.Resource{{Type: envoy.Endpoint, Value: k8sutil.StringtoRawExtension(`{"cluster_name":"forged"}`)}}
+		}, wantErr: true},
+		{name: "forged owner", mutate: func(ecr *marin3rv1alpha1.EnvoyConfigRevision) { ecr.OwnerReferences[0].UID = "other" }, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &RevisionReconciler{
-				logger: tt.fields.logger,
-				client: tt.fields.client,
-				scheme: tt.fields.scheme,
-				ec:     tt.fields.ec,
+			ec := &marin3rv1alpha1.EnvoyConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test", UID: "ec-uid"},
+				Spec:       marin3rv1alpha1.EnvoyConfigSpec{NodeID: "node"},
 			}
 
-			got, err := r.Reconcile(context.TODO())
-			if (err != nil) != tt.wantErr {
-				t.Errorf("RevisionReconciler.Reconcile() error = %v, wantErr %v", err, tt.wantErr)
+			r := testRevisionReconcilerBuilder(s, ec)
+			if result, err := r.Reconcile(context.Background()); err != nil || result.RequeueAfter != time.Millisecond {
+				t.Fatalf("creating desired revision: result=%v err=%v", result, err)
+			}
 
+			desired := r.newRevisionForCurrentResources()
+			current := &marin3rv1alpha1.EnvoyConfigRevision{}
+
+			if err := r.client.Get(context.Background(), client.ObjectKeyFromObject(desired), current); err != nil {
+				t.Fatal(err)
+			}
+
+			current.UID = "desired-uid"
+			if tt.mutate != nil {
+				tt.mutate(current)
+			}
+
+			if err := r.client.Update(context.Background(), current); err != nil {
+				t.Fatal(err)
+			}
+
+			before := current.DeepCopy()
+
+			_, err := r.Reconcile(context.Background())
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Reconcile error=%v wantErr=%v", err, tt.wantErr)
+			}
+
+			if tt.wantErr {
 				return
 			}
 
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("RevisionReconciler.Reconcile() = %v, want %v", got, tt.want)
+			if len(r.GetRevisionList().Items) != 1 {
+				t.Fatalf("unexpected trusted revisions: %v", r.GetRevisionList().Items)
+			}
+
+			IsStatusReconciled(ec, r.GetCacheState(), r.PublishedVersion(), r.GetRevisionList())
+
+			if ec.Status.SelectedRevision == nil || ec.Status.SelectedRevision.Ref.UID != current.UID || ec.Status.SelectedRevision.Ref.Name != current.Name {
+				t.Fatalf("wrong selection: %#v", ec.Status.SelectedRevision)
+			}
+
+			if err := r.client.Get(context.Background(), client.ObjectKeyFromObject(current), current); err != nil {
+				t.Fatal(err)
+			}
+
+			if !reflect.DeepEqual(before.Spec, current.Spec) || !reflect.DeepEqual(before.Status, current.Status) {
+				t.Fatal("EnvoyConfig reconciler changed revision spec or status")
 			}
 		})
 	}
@@ -576,190 +507,80 @@ func TestRevisionReconciler_getVersionToPublish(t *testing.T) {
 	}
 }
 
-func TestRevisionReconciler_isRevisionPublishedConditionReconciled(t *testing.T) {
-	tests := []struct {
-		name             string
-		r                RevisionReconciler
-		revisionList     *marin3rv1alpha1.EnvoyConfigRevisionList
-		versionToPublish string
-		wantPublished    *types.NamespacedName
-		wantUnpublished  *[]types.NamespacedName
-	}{
-		{
-			name: "Sets RevisionPublished condition in revision",
-			r:    testRevisionReconcilerBuilder(s, &marin3rv1alpha1.EnvoyConfig{}),
-			revisionList: &marin3rv1alpha1.EnvoyConfigRevisionList{
-				Items: []marin3rv1alpha1.EnvoyConfigRevision{{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "ecr",
-						Namespace: "test",
-					},
-					Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-						Version: "xxxx",
-					},
-					Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{},
-				}},
-			},
-			versionToPublish: "xxxx",
-			wantPublished:    &types.NamespacedName{Name: "ecr", Namespace: "test"},
-			wantUnpublished:  &[]types.NamespacedName{},
-		},
-		{
-			name: "Removes RevisionPublished condition in revisions that require it",
-			r:    testRevisionReconcilerBuilder(s, &marin3rv1alpha1.EnvoyConfig{}),
-			revisionList: &marin3rv1alpha1.EnvoyConfigRevisionList{
-				Items: []marin3rv1alpha1.EnvoyConfigRevision{
-					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "ecr1",
-							Namespace: "test",
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-							Version: "xxxx",
-						},
-						Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{
-							Conditions: []metav1.Condition{{
-								Type:   marin3rv1alpha1.RevisionPublishedCondition,
-								Status: metav1.ConditionTrue,
-							}},
-						},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "ecr2",
-							Namespace: "test",
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-							Version: "aaaa",
-						},
-						Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{
-							Conditions: []metav1.Condition{},
-						},
-					},
-				},
-			},
-			versionToPublish: "zzzz",
-			wantPublished:    nil,
-			wantUnpublished:  &[]types.NamespacedName{{Name: "ecr1", Namespace: "test"}},
-		},
-		{
-			name: "Removes RevisionPublished condition in revisions",
-			r:    testRevisionReconcilerBuilder(s, &marin3rv1alpha1.EnvoyConfig{}),
-			revisionList: &marin3rv1alpha1.EnvoyConfigRevisionList{
-				Items: []marin3rv1alpha1.EnvoyConfigRevision{{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "ecr",
-						Namespace: "test",
-					},
-					Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-						Version: "xxxx",
-					},
-					Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{
-						Conditions: []metav1.Condition{{
-							Type:   marin3rv1alpha1.RevisionPublishedCondition,
-							Status: metav1.ConditionTrue,
-						}},
-					},
-				}},
-			},
-			versionToPublish: "zzzz",
-			wantPublished:    nil,
-			wantUnpublished:  &[]types.NamespacedName{{Name: "ecr", Namespace: "test"}},
-		},
-		{
-			name: "Returns nil when no changes",
-			r:    testRevisionReconcilerBuilder(s, &marin3rv1alpha1.EnvoyConfig{}),
-			revisionList: &marin3rv1alpha1.EnvoyConfigRevisionList{
-				Items: []marin3rv1alpha1.EnvoyConfigRevision{{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "ecr",
-						Namespace: "test",
-					},
-					Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-						Version: "xxxx",
-					},
-					Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{
-						Conditions: []metav1.Condition{{
-							Type:   marin3rv1alpha1.RevisionPublishedCondition,
-							Status: metav1.ConditionTrue,
-						}},
-					},
-				}},
-			},
-			versionToPublish: "xxxx",
-			wantPublished:    nil,
-			wantUnpublished:  nil,
-		},
-		{
-			name: "Publish a previous revision",
-			r:    testRevisionReconcilerBuilder(s, &marin3rv1alpha1.EnvoyConfig{}),
-			revisionList: &marin3rv1alpha1.EnvoyConfigRevisionList{
-				Items: []marin3rv1alpha1.EnvoyConfigRevision{
-					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "yyyy",
-							Namespace: "test",
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-							Version: "yyyy",
-						},
-						Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "xxxx",
-							Namespace: "test",
-						},
-						Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{
-							Version: "xxxx",
-						},
-						Status: marin3rv1alpha1.EnvoyConfigRevisionStatus{
-							Conditions: []metav1.Condition{{
-								Type:   marin3rv1alpha1.RevisionTaintedCondition,
-								Status: metav1.ConditionTrue,
-							}},
-						},
-					},
-				},
-			},
-			versionToPublish: "yyyy",
-			wantPublished:    &types.NamespacedName{Name: "yyyy", Namespace: "test"},
-			wantUnpublished:  nil,
-		},
+func TestRevisionReconciler_TrustsOnlyTrackedHistory(t *testing.T) {
+	ec := &marin3rv1alpha1.EnvoyConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test", UID: "ec-uid"},
+		Spec:       marin3rv1alpha1.EnvoyConfigSpec{NodeID: "node"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.r.revisionList = tt.revisionList
-			got, got1 := tt.r.isRevisionPublishedConditionReconciled(tt.versionToPublish)
 
-			// Check the published ecr is ok
-			if tt.wantPublished == nil {
-				if got != nil {
-					t.Errorf("RevisionReconciler.isRevisionPublishedConditionReconciled() gotPublished '%v', wanted 'nil'", types.NamespacedName{Name: got.GetName(), Namespace: got.GetNamespace()})
-				}
-			} else {
-				if got.GetName() != tt.wantPublished.Name || got.GetNamespace() != tt.wantPublished.Namespace || !meta.IsStatusConditionTrue(got.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
-					t.Errorf("RevisionReconciler.isRevisionPublishedConditionReconciled() gotPublished '%v', wantPublished %v", types.NamespacedName{Name: got.GetName(), Namespace: got.GetNamespace()}, tt.wantPublished)
-				}
-			}
+	r := testRevisionReconcilerBuilder(s, ec)
+	if _, err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
-			// Check the unpublished ecr are correct
-			if tt.wantUnpublished == nil {
-				if got1 != nil {
-					t.Errorf("RevisionReconciler.isRevisionPublishedConditionReconciled() gotUnpublished '%v', wantUnpublished 'nil'", got)
-				}
-			} else {
-				if len(*tt.wantUnpublished) != len(got1) {
-					t.Errorf("RevisionReconciler.isRevisionPublishedConditionReconciled() got wrong number of unpublished revisions")
-				}
+	current := r.newRevisionForCurrentResources()
+	if err := r.client.Get(context.Background(), client.ObjectKeyFromObject(current), current); err != nil {
+		t.Fatal(err)
+	}
 
-				for idx, ecr := range got1 {
-					if ecr.GetName() != (*tt.wantUnpublished)[idx].Name || ecr.GetNamespace() != (*tt.wantUnpublished)[idx].Namespace || meta.IsStatusConditionTrue(ecr.Status.Conditions, marin3rv1alpha1.RevisionPublishedCondition) {
-						t.Errorf("RevisionReconciler.isRevisionPublishedConditionReconciled() gotUnpublished '%v', wantUnpublished %v", ecr, (*tt.wantUnpublished)[idx])
-					}
-				}
-			}
-		})
+	current.UID = "desired-uid"
+	if err := r.client.Update(context.Background(), current); err != nil {
+		t.Fatal(err)
+	}
+
+	current.Status.Conditions = []metav1.Condition{{Type: marin3rv1alpha1.RevisionTaintedCondition, Status: metav1.ConditionTrue}}
+	if err := r.client.Status().Update(context.Background(), current); err != nil {
+		t.Fatal(err)
+	}
+
+	resources := []marin3rv1alpha1.Resource{{
+		Type:  envoy.Cluster,
+		Value: &runtime.RawExtension{Raw: []byte(`{"name":"history"}`)},
+	}}
+	trustedVersion := util.Hash(resources)
+
+	tracked := []marin3rv1alpha1.EnvoyConfigRevision{}
+
+	// "trusted" is tracked and its version is the hash of its contents;
+	// "tampered" is tracked but its contents do not match its version;
+	// "forged" matches its contents but is not tracked.
+	for _, name := range []string{"trusted", "tampered", "forged"} {
+		history := current.DeepCopy()
+		history.Name, history.UID, history.ResourceVersion = name, types.UID(name), ""
+		history.Spec.Version = trustedVersion
+		history.Spec.Resources = resources
+		history.Status = marin3rv1alpha1.EnvoyConfigRevisionStatus{}
+
+		switch name {
+		case "tampered":
+			history.Spec.Version = "tampered-version"
+			history.Spec.Resources = []marin3rv1alpha1.Resource{{
+				Type:  envoy.Cluster,
+				Value: &runtime.RawExtension{Raw: []byte(`{"name":"changed-after-the-fact"}`)},
+			}}
+		case "forged":
+			history.Spec.Version = trustedVersion + "-forged"
+			history.Spec.Resources = resources
+		}
+
+		if err := r.client.Create(context.Background(), history); err != nil {
+			t.Fatal(err)
+		}
+
+		if name != "forged" {
+			tracked = append(tracked, *history)
+		}
+	}
+
+	ec.Status.ConfigRevisions = generateRevisionList(&marin3rv1alpha1.EnvoyConfigRevisionList{Items: tracked})
+	// A fresh reconciler reconstructs history from the EnvoyConfig status.
+	r = NewRevisionReconciler(context.Background(), r.logger, r.client, s, ec)
+	if _, err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if r.PublishedVersion() != trustedVersion || len(r.GetRevisionList().Items) != 2 {
+		t.Fatalf("unexpected rollback: version=%s revisions=%v", r.PublishedVersion(), r.GetRevisionList().Items)
 	}
 }
 
@@ -909,36 +730,49 @@ func TestRevisionReconciler_isRevisionRetentionReconciled(t *testing.T) {
 	}
 }
 
-func Test_popRevision(t *testing.T) {
-	tests := []struct {
-		name     string
-		list     []marin3rv1alpha1.EnvoyConfigRevision
-		wantItem marin3rv1alpha1.EnvoyConfigRevision
-		wantList []marin3rv1alpha1.EnvoyConfigRevision
-	}{
-		{
-			name: "Pops an element from the list",
-			list: []marin3rv1alpha1.EnvoyConfigRevision{
-				{ObjectMeta: metav1.ObjectMeta{Name: "ecr1"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "ecr2"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "ecr3"}},
-			},
-			wantItem: marin3rv1alpha1.EnvoyConfigRevision{ObjectMeta: metav1.ObjectMeta{Name: "ecr1"}},
-			wantList: []marin3rv1alpha1.EnvoyConfigRevision{
-				{ObjectMeta: metav1.ObjectMeta{Name: "ecr2"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "ecr3"}},
-			},
-		},
+func TestRetentionPreservesSelectedRollback(t *testing.T) {
+	r := RevisionReconciler{
+		publishedVersion: ptr.To("good"),
+		revisionList: &marin3rv1alpha1.EnvoyConfigRevisionList{Items: []marin3rv1alpha1.EnvoyConfigRevision{
+			{Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{Version: "good"}},
+			{Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{Version: "bad"}},
+			{Spec: marin3rv1alpha1.EnvoyConfigRevisionSpec{Version: "desired"}},
+		}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := popRevision(&tt.list); !reflect.DeepEqual(got, tt.wantItem) {
-				t.Errorf("popRevision() = %v, want %v", got, tt.wantItem)
-			}
+	deleted := r.isRevisionRetentionReconciled(2)
 
-			if !reflect.DeepEqual(tt.list, tt.wantList) {
-				t.Errorf("popRevision() = %v, want %v", tt.list, tt.wantList)
-			}
-		})
+	if len(deleted) != 1 || deleted[0].Spec.Version != "bad" || r.revisionList.Items[0].Spec.Version != "good" {
+		t.Fatalf("retention removed selected rollback: deleted=%v retained=%v", deleted, r.revisionList.Items)
+	}
+}
+
+func TestRevisionReconciler_ReportsRevisionConflict(t *testing.T) {
+	ec := &marin3rv1alpha1.EnvoyConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test", UID: "ec-uid"},
+		Spec:       marin3rv1alpha1.EnvoyConfigSpec{NodeID: "node"},
+	}
+
+	r := testRevisionReconcilerBuilder(s, ec)
+	if _, err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	existing := r.newRevisionForCurrentResources()
+	if err := r.client.Get(context.Background(), client.ObjectKeyFromObject(existing), existing); err != nil {
+		t.Fatal(err)
+	}
+
+	// Contents differ from what the EnvoyConfig desires under this name.
+	existing.Spec.Resources = []marin3rv1alpha1.Resource{{
+		Type:  envoy.Cluster,
+		Value: &runtime.RawExtension{Raw: []byte(`{"name":"squatter"}`)},
+	}}
+	if err := r.client.Update(context.Background(), existing); err != nil {
+		t.Fatal(err)
+	}
+
+	r = NewRevisionReconciler(context.Background(), r.logger, r.client, s, ec)
+	if _, err := r.Reconcile(context.Background()); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("expected ErrRevisionConflict, got %v", err)
 	}
 }

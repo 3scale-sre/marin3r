@@ -73,13 +73,11 @@ rules:
   - marin3r.3scale.net
   resources:
   - envoyconfigrevisions
-  - envoyconfigs
   verbs:
   - create
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -93,16 +91,23 @@ rules:
   - update
 - apiGroups:
   - marin3r.3scale.net
-  - operator.marin3r.3scale.net
   resources:
-  - '*'
+  - envoyconfigs
   verbs:
-  - '*'
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - marin3r.3scale.net
+  resources:
+  - envoyconfigs/finalizers
+  verbs:
+  - update
 - apiGroups:
   - operator.marin3r.3scale.net
   resources:
   - discoveryservicecertificates
-  - envoydeployments
   verbs:
   - create
   - delete
@@ -114,7 +119,16 @@ rules:
 - apiGroups:
   - operator.marin3r.3scale.net
   resources:
+  - discoveryservicecertificates/finalizers
+  - discoveryservices/finalizers
+  - envoydeployments/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - operator.marin3r.3scale.net
+  resources:
   - discoveryservicecertificates/status
+  - discoveryservices/status
   - envoydeployments/status
   verbs:
   - get
@@ -124,16 +138,11 @@ rules:
   - operator.marin3r.3scale.net
   resources:
   - discoveryservices
+  - envoydeployments
   verbs:
   - get
   - list
   - watch
-- apiGroups:
-  - operator.marin3r.3scale.net
-  resources:
-  - envoydeployments/finalizers
-  verbs:
-  - update
 - apiGroups:
   - policy
   resources:

@@ -28,6 +28,11 @@ const (
 	// CertificateNeedsRenewalCondition is a condition that indicates that a
 	// DiscoveryServiceCertificate is invalid and needs replacement
 	CertificateNeedsRenewalCondition string = "CertificateNeedsRenewal"
+	// InvalidSecretRefCondition is a condition that indicates that spec.secretRef
+	// points to a namespace other than the one of the DiscoveryServiceCertificate,
+	// which is not supported. The certificate is not created, verified or renewed
+	// until the reference is corrected.
+	InvalidSecretRefCondition string = "InvalidSecretRef"
 	// CertificateHashLabelKey is the label that stores the hash of the certificate managed
 	// by the DiscoveryServiceCertificate resource
 	CertificateHashLabelKey string = "certificate-hash"
@@ -63,8 +68,9 @@ type DiscoveryServiceCertificateSpec struct {
 	// signers are CertManager and SelfSigned.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
 	Signer DiscoveryServiceCertificateSigner `json:"signer"`
-	// SecretRef is a reference to the secret that will hold the certificate
-	// and the private key.
+	// SecretRef references the Secret that holds the certificate and private key.
+	// Its namespace must be empty or match this DiscoveryServiceCertificate's namespace.
+	// Empty means the current namespace; cross-namespace references are rejected.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
 	SecretRef corev1.SecretReference `json:"secretRef"`
 	// CertificateRenewalConfig configures the certificate renewal process. If unset default

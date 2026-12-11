@@ -39,6 +39,13 @@ const (
 	// tainted
 	RollbackFailedCondition string = "RollbackFailed"
 
+	// RevisionConflictCondition indicates that the EnvoyConfigRevision that
+	// should hold the desired resources already exists but has different
+	// contents or is not controlled by this EnvoyConfig. Nothing new is
+	// published until the conflicting revision is deleted; the previously
+	// selected revision stays in place.
+	RevisionConflictCondition string = "RevisionConflict"
+
 	/* State */
 
 	//InSyncState indicates that a EnvoyConfig object has its resources spec
@@ -111,6 +118,11 @@ type EnvoyConfigStatus struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=status
 	// +optional
 	ConfigRevisions []ConfigRevisionRef `json:"revisions,omitempty"`
+	// SelectedRevision identifies the exact revision authorized for publication.
+	// Its name and UID must both match; revision status is observational only.
+	// +operator-sdk:csv:customresourcedefinitions:type=status
+	// +optional
+	SelectedRevision *ConfigRevisionRef `json:"selectedRevision,omitempty"`
 }
 
 // ConfigRevisionRef holds a reference to EnvoyConfigRevision object
