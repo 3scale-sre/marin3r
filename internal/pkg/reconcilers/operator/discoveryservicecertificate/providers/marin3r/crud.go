@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"crypto/x509"
+	stderrors "errors"
 	"fmt"
 	"time"
 
@@ -22,6 +23,10 @@ const (
 	tlsCertificateKey = "tls.crt"
 	tlsPrivateKeyKey  = "tls.key"
 )
+
+// ErrSecretRefNamespace is returned when spec.secretRef points to a namespace
+// other than the one of the DiscoveryServiceCertificate.
+var ErrSecretRefNamespace = stderrors.New("secretRef namespace mismatch")
 
 // CertificateProvider is the operator internal certificate
 // provider
@@ -47,9 +52,9 @@ func (cp *CertificateProvider) validateSecretRefNamespace() error {
 	namespace := cp.dsc.Spec.SecretRef.Namespace
 	if namespace != "" && namespace != cp.dsc.GetNamespace() {
 		return fmt.Errorf(
-			"DiscoveryServiceCertificate cannot reference Secrets in other namespaces: "+
+			"%w: DiscoveryServiceCertificate cannot reference Secrets in other namespaces: "+
 				"secretRef is in namespace '%s' but DiscoveryServiceCertificate is in '%s'",
-			namespace, cp.dsc.GetNamespace())
+			ErrSecretRefNamespace, namespace, cp.dsc.GetNamespace())
 	}
 
 	return nil

@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -791,7 +792,7 @@ func TestCertificateProviderRejectsCrossNamespaceDestinationBeforeAccess(t *test
 	for _, operation := range operations {
 		t.Run(operation.name, func(t *testing.T) {
 			err := operation.run(context.Background())
-			if err == nil || !strings.Contains(err.Error(), "secretRef is in namespace 'other'") {
+			if !errors.Is(err, ErrSecretRefNamespace) || !strings.Contains(err.Error(), "secretRef is in namespace 'other'") {
 				t.Fatalf("expected destination namespace rejection before Secret access, got %v", err)
 			}
 		})

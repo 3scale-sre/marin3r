@@ -5,6 +5,7 @@ import (
 	"time"
 
 	operatorv1alpha1 "github.com/3scale-sre/marin3r/api/operator.marin3r/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
@@ -151,5 +152,30 @@ func TestIsStatusReconciled(t *testing.T) {
 				t.Errorf("IsStatusReconciled() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestInvalidSecretRefCondition(t *testing.T) {
+	dsc := &operatorv1alpha1.DiscoveryServiceCertificate{}
+
+	if !SetInvalidSecretRef(dsc, "mismatch") {
+		t.Fatal("first invalid reference must request a status update")
+	}
+
+	if SetInvalidSecretRef(dsc, "mismatch") {
+		t.Fatal("repeated identical message must not request a status update")
+	}
+
+	if !meta.IsStatusConditionTrue(dsc.Status.Conditions, operatorv1alpha1.InvalidSecretRefCondition) {
+		t.Fatal("condition not set")
+	}
+
+	// A reconcile that reaches the status calculation has a valid reference.
+	if IsStatusReconciled(dsc, dsc.Status.GetCertificateHash(), dsc.Status.IsReady(), t1, t2) {
+		t.Fatal("clearing the condition must request a status update")
+	}
+
+	if !meta.IsStatusConditionFalse(dsc.Status.Conditions, operatorv1alpha1.InvalidSecretRefCondition) {
+		t.Fatalf("condition not cleared: %#v", dsc.Status.Conditions)
 	}
 }

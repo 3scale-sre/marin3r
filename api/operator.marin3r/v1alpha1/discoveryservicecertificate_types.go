@@ -28,6 +28,11 @@ const (
 	// CertificateNeedsRenewalCondition is a condition that indicates that a
 	// DiscoveryServiceCertificate is invalid and needs replacement
 	CertificateNeedsRenewalCondition string = "CertificateNeedsRenewal"
+	// InvalidSecretRefCondition is a condition that indicates that spec.secretRef
+	// points to a namespace other than the one of the DiscoveryServiceCertificate,
+	// which is not supported. The certificate is not created, verified or renewed
+	// until the reference is corrected.
+	InvalidSecretRefCondition string = "InvalidSecretRef"
 	// CertificateHashLabelKey is the label that stores the hash of the certificate managed
 	// by the DiscoveryServiceCertificate resource
 	CertificateHashLabelKey string = "certificate-hash"
