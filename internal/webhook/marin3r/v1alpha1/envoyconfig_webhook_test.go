@@ -125,7 +125,7 @@ func TestEnvoyConfig_ValidateResources(t *testing.T) {
 					NodeID: "test",
 					Resources: []marin3rv1alpha1.Resource{{
 						Type:                  "secret",
-						GenerateFromTlsSecret: new(string),
+						GenerateFromTlsSecret: ptr.To("secret"),
 					}},
 				},
 			}, wantErr: false,
@@ -235,7 +235,7 @@ func TestEnvoyConfig_ValidateResources(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := validateResources(tt.r); (err != nil) != tt.wantErr {
+			if err := marin3rv1alpha1.ValidateResources(tt.r.Spec.Resources, tt.r.GetEnvoyAPIVersion()); (err != nil) != tt.wantErr {
 				t.Errorf("EnvoyConfig.ValidateResources() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
@@ -293,7 +293,7 @@ func Test_validateEnvoyResources(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := validateEnvoyResources(tt.r); (err != nil) != tt.wantErr {
+			if err := marin3rv1alpha1.ValidateEnvoyResources(tt.r.Spec.EnvoyResources, tt.r.Namespace, tt.r.GetEnvoyAPIVersion(), tt.r.GetSerialization()); (err != nil) != tt.wantErr {
 				t.Errorf("EnvoyConfig.ValidateEnvoyResources() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
@@ -359,7 +359,7 @@ func TestEnvoyConfig_Validate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := validate(tt.r); (err != nil) != tt.wantErr {
+			if err := marin3rv1alpha1.ValidateEnvoyConfigSpec(tt.r.Spec, tt.r.Namespace); (err != nil) != tt.wantErr {
 				t.Errorf("EnvoyConfig.Validate() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})

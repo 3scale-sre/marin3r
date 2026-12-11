@@ -19,6 +19,21 @@ func IsStatusReconciled(ec *marin3rv1alpha1.EnvoyConfig, cacheState, publishedVe
 		ok = false
 	}
 
+	var selected *marin3rv1alpha1.ConfigRevisionRef
+
+	for idx := len(revisionList) - 1; idx >= 0; idx-- {
+		if revisionList[idx].Version == publishedVersion {
+			selected = &revisionList[idx]
+
+			break
+		}
+	}
+
+	if !reflect.DeepEqual(ec.Status.SelectedRevision, selected) {
+		ec.Status.SelectedRevision = selected
+		ok = false
+	}
+
 	desiredVersion := ec.GetEnvoyResourcesVersion()
 
 	if ec.Status.PublishedVersion == nil || *ec.Status.PublishedVersion != publishedVersion {

@@ -298,6 +298,9 @@ the spec of the EnvoyConfig object + |  | Optional: \{} +
 | *`revisions`* __xref:{anchor_prefix}-github-com-3scale-sre-marin3r-api-marin3r-v1alpha1-configrevisionref[$$ConfigRevisionRef$$] array__ | ConfigRevisions is an ordered list of references to EnvoyConfigRevision +
 objects + |  | Optional: \{} +
 
+| *`selectedRevision`* __xref:{anchor_prefix}-github-com-3scale-sre-marin3r-api-marin3r-v1alpha1-configrevisionref[$$ConfigRevisionRef$$]__ | SelectedRevision identifies the exact revision authorized for publication. +
+Its name and UID must both match; revision status is observational only. + |  | Optional: \{} +
+
 |===
 
 

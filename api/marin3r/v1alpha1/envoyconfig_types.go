@@ -111,6 +111,11 @@ type EnvoyConfigStatus struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=status
 	// +optional
 	ConfigRevisions []ConfigRevisionRef `json:"revisions,omitempty"`
+	// SelectedRevision identifies the exact revision authorized for publication.
+	// Its name and UID must both match; revision status is observational only.
+	// +operator-sdk:csv:customresourcedefinitions:type=status
+	// +optional
+	SelectedRevision *ConfigRevisionRef `json:"selectedRevision,omitempty"`
 }
 
 // ConfigRevisionRef holds a reference to EnvoyConfigRevision object

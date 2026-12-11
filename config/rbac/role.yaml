@@ -85,7 +85,6 @@ rules:
 - apiGroups:
   - marin3r.3scale.net
   resources:
-  - envoyconfigrevisions/status
   - envoyconfigs/status
   verbs:
   - get

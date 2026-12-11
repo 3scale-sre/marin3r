@@ -115,6 +115,9 @@ var _ = BeforeSuite(func() {
 	err = SetupEnvoyConfigWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
+	err = SetupEnvoyConfigRevisionWebhookWithManager(mgr)
+	Expect(err).NotTo(HaveOccurred())
+
 	// +kubebuilder:scaffold:webhook
 
 	go func() {

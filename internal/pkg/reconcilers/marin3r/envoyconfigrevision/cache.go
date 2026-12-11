@@ -68,6 +68,10 @@ func (r *CacheReconciler) Reconcile(ctx context.Context, req types.NamespacedNam
 }
 
 func (r *CacheReconciler) GenerateSnapshot(ctx context.Context, req types.NamespacedName, resources []marin3rv1alpha1.Resource) (xdss.Snapshot, error) {
+	if err := marin3rv1alpha1.ValidateResourceShapes(resources); err != nil {
+		return nil, resourceLoaderError(req, resources, field.NewPath("spec", "resources"), err.Error())
+	}
+
 	snap := r.xdsCache.NewSnapshot()
 
 	endpoints := make([]envoy.Resource, 0, len(resources))

@@ -26,8 +26,8 @@ import (
 const (
 	/* Conditions */
 
-	// RevisionPublishedCondition is a condition that marks the EnvoyConfigRevision object
-	// as the one that should be published in the xds server cache
+	// RevisionPublishedCondition observes publication selected by the owning
+	// EnvoyConfig. It never authorizes publication.
 	RevisionPublishedCondition string = "RevisionPublished"
 
 	// ResourcesInSyncCondition is a condition that other controllers can use to indicate

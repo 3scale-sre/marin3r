@@ -253,6 +253,30 @@ func TestIsStatusReconciled(t *testing.T) {
 	}
 }
 
+func TestSelectedRevisionTracksExactIdentity(t *testing.T) {
+	ec := &marin3rv1alpha1.EnvoyConfig{}
+	list := &marin3rv1alpha1.EnvoyConfigRevisionList{Items: []marin3rv1alpha1.EnvoyConfigRevision{{
+		ObjectMeta: metav1.ObjectMeta{Name: "revision", Namespace: "test", UID: "original"},
+		Spec:       marin3rv1alpha1.EnvoyConfigRevisionSpec{Version: "version"},
+	}}}
+	IsStatusReconciled(ec, marin3rv1alpha1.InSyncState, "version", list)
+
+	if ec.Status.SelectedRevision == nil || ec.Status.SelectedRevision.Ref.UID != "original" {
+		t.Fatalf("missing original selection: %#v", ec.Status.SelectedRevision)
+	}
+
+	list.Items[0].UID = "replacement"
+	if IsStatusReconciled(ec, marin3rv1alpha1.InSyncState, "version", list) || ec.Status.SelectedRevision.Ref.UID != "replacement" {
+		t.Fatalf("same-version identity change was ignored: %#v", ec.Status.SelectedRevision)
+	}
+
+	IsStatusReconciled(ec, marin3rv1alpha1.RollbackFailedState, "", list)
+
+	if ec.Status.SelectedRevision != nil {
+		t.Fatal("all-tainted selection was not cleared")
+	}
+}
+
 func Test_generateRevisionList(t *testing.T) {
 	type args struct {
 		list *marin3rv1alpha1.EnvoyConfigRevisionList
