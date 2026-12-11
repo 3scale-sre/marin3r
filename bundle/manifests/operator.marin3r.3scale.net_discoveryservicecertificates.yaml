@@ -86,8 +86,9 @@ spec:
                 type: boolean
               secretRef:
                 description: |-
-                  SecretRef is a reference to the secret that will hold the certificate
-                  and the private key.
+                  SecretRef references the Secret that holds the certificate and private key.
+                  Its namespace must be empty or match this DiscoveryServiceCertificate's namespace.
+                  Empty means the current namespace; cross-namespace references are rejected.
                 properties:
                   name:
                     description: name is unique within a namespace to reference a
