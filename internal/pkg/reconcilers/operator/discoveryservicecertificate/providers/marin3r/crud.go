@@ -43,9 +43,25 @@ func NewCertificateProvider(ctx context.Context, logger logr.Logger, client clie
 	}
 }
 
+func (cp *CertificateProvider) validateSecretRefNamespace() error {
+	namespace := cp.dsc.Spec.SecretRef.Namespace
+	if namespace != "" && namespace != cp.dsc.GetNamespace() {
+		return fmt.Errorf(
+			"DiscoveryServiceCertificate cannot reference Secrets in other namespaces: "+
+				"secretRef is in namespace '%s' but DiscoveryServiceCertificate is in '%s'",
+			namespace, cp.dsc.GetNamespace())
+	}
+
+	return nil
+}
+
 // CreateCertificate creates a certificate with the config options defined
 // in the spec of the DiscoveryServiceCertificate
 func (cp *CertificateProvider) CreateCertificate(ctx context.Context) ([]byte, []byte, error) {
+	if err := cp.validateSecretRefNamespace(); err != nil {
+		return nil, nil, err
+	}
+
 	logger := cp.logger.WithValues("method", "CreateCertificate")
 
 	issuerCert, issuerKey, err := cp.getIssuerCertificate(ctx)
@@ -99,6 +115,10 @@ func (cp *CertificateProvider) CreateCertificate(ctx context.Context) ([]byte, [
 // GetCertificate loads a certificate form the Secret referred in the
 // DiscoveryServiceCertificate resource
 func (cp *CertificateProvider) GetCertificate(ctx context.Context) ([]byte, []byte, error) {
+	if err := cp.validateSecretRefNamespace(); err != nil {
+		return nil, nil, err
+	}
+
 	logger := cp.logger.WithValues("method", "GetCertificate")
 
 	secret := &corev1.Secret{}
@@ -120,6 +140,10 @@ func (cp *CertificateProvider) GetCertificate(ctx context.Context) ([]byte, []by
 // UpdateCertificate updates the certificate stored in the Secret referred
 // in the DiscoveryServiceCertificate resource
 func (cp *CertificateProvider) UpdateCertificate(ctx context.Context) ([]byte, []byte, error) {
+	if err := cp.validateSecretRefNamespace(); err != nil {
+		return nil, nil, err
+	}
+
 	logger := cp.logger.WithValues("method", "UpdateCertificate")
 
 	issuerCert, issuerKey, err := cp.getIssuerCertificate(ctx)
@@ -164,6 +188,10 @@ func (cp *CertificateProvider) UpdateCertificate(ctx context.Context) ([]byte, [
 // VerifyCertificate verifies the validity of a certificate. Returns
 // 'nil' if verification is correct, an error otherwise.
 func (cp *CertificateProvider) VerifyCertificate(ctx context.Context) error {
+	if err := cp.validateSecretRefNamespace(); err != nil {
+		return err
+	}
+
 	logger := cp.logger.WithValues("method", "VerifyCertificate")
 
 	secret := &corev1.Secret{}

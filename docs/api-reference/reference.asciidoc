@@ -748,8 +748,9 @@ field will be used to populate the valid hosts of the certificate. + |  | Option
 
 | *`signer`* __xref:{anchor_prefix}-github-com-3scale-sre-marin3r-api-operator-marin3r-v1alpha1-discoveryservicecertificatesigner[$$DiscoveryServiceCertificateSigner$$]__ | Signer specifies  the signer to use to create this certificate. Supported +
 signers are CertManager and SelfSigned. + |  | 
-| *`secretRef`* __link:https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#secretreference-v1-core[$$SecretReference$$]__ | SecretRef is a reference to the secret that will hold the certificate +
-and the private key. + |  | 
+| *`secretRef`* __link:https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#secretreference-v1-core[$$SecretReference$$]__ | SecretRef references the Secret that holds the certificate and private key. +
+Its namespace must be empty or match this DiscoveryServiceCertificate's namespace. +
+Empty means the current namespace; cross-namespace references are rejected. + |  | 
 | *`certificateRenewal`* __xref:{anchor_prefix}-github-com-3scale-sre-marin3r-api-operator-marin3r-v1alpha1-certificaterenewalconfig[$$CertificateRenewalConfig$$]__ | CertificateRenewalConfig configures the certificate renewal process. If unset default +
 behavior is to renew the certificate but not notify of renewals. + |  | Optional: \{} +
 

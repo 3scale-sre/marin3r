@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"reflect"
+	"strings"
 	"testing"
 
 	operatorv1alpha1 "github.com/3scale-sre/marin3r/api/operator.marin3r/v1alpha1"
@@ -746,6 +747,95 @@ func TestCertificateProvider_genSecret(t *testing.T) {
 				t.Errorf("Provider.genSecret() certificate is not valid = %v", err)
 
 				return
+			}
+		})
+	}
+}
+
+func TestCertificateProviderRejectsCrossNamespaceDestinationBeforeAccess(t *testing.T) {
+	dsc := &operatorv1alpha1.DiscoveryServiceCertificate{
+		ObjectMeta: metav1.ObjectMeta{Name: "certificate", Namespace: "tenant"},
+		Spec: operatorv1alpha1.DiscoveryServiceCertificateSpec{
+			SecretRef: corev1.SecretReference{Name: "certificate", Namespace: "other"},
+			Signer: operatorv1alpha1.DiscoveryServiceCertificateSigner{
+				CASigned: &operatorv1alpha1.CASignedConfig{
+					SecretRef: corev1.SecretReference{Name: "issuer"},
+				},
+			},
+		},
+	}
+	// A nil client makes any Secret access before validation fail the test.
+	provider := NewCertificateProvider(context.Background(), logr.Discard(), nil, s, dsc)
+
+	operations := []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{name: "create", run: func(ctx context.Context) error {
+			_, _, err := provider.CreateCertificate(ctx)
+
+			return err
+		}},
+		{name: "get", run: func(ctx context.Context) error {
+			_, _, err := provider.GetCertificate(ctx)
+
+			return err
+		}},
+		{name: "update", run: func(ctx context.Context) error {
+			_, _, err := provider.UpdateCertificate(ctx)
+
+			return err
+		}},
+		{name: "verify", run: provider.VerifyCertificate},
+	}
+	for _, operation := range operations {
+		t.Run(operation.name, func(t *testing.T) {
+			err := operation.run(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "secretRef is in namespace 'other'") {
+				t.Fatalf("expected destination namespace rejection before Secret access, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCertificateProviderAcceptsLocalDestinationNamespaces(t *testing.T) {
+	for _, namespace := range []string{"", "tenant"} {
+		t.Run("namespace="+namespace, func(t *testing.T) {
+			ctx := context.Background()
+			dsc := &operatorv1alpha1.DiscoveryServiceCertificate{
+				ObjectMeta: metav1.ObjectMeta{Name: "certificate", Namespace: "tenant", UID: "certificate-uid"},
+				Spec: operatorv1alpha1.DiscoveryServiceCertificateSpec{
+					CommonName: "client",
+					ValidFor:   3600,
+					SecretRef:  corev1.SecretReference{Name: "certificate", Namespace: namespace},
+					Signer: operatorv1alpha1.DiscoveryServiceCertificateSigner{
+						SelfSigned: &operatorv1alpha1.SelfSignedConfig{},
+					},
+				},
+			}
+			kubeClient := fake.NewClientBuilder().WithScheme(s).Build()
+			provider := NewCertificateProvider(ctx, logr.Discard(), kubeClient, s, dsc)
+
+			cert, key, err := provider.CreateCertificate(ctx)
+			if err != nil {
+				t.Fatalf("creating local certificate: %v", err)
+			}
+
+			gotCert, gotKey, err := provider.GetCertificate(ctx)
+			if err != nil || !reflect.DeepEqual(gotCert, cert) || !reflect.DeepEqual(gotKey, key) {
+				t.Fatalf("reading issued certificate: certificate/key mismatch or error %v", err)
+			}
+
+			if err := provider.VerifyCertificate(ctx); err != nil {
+				t.Fatalf("verifying issued certificate: %v", err)
+			}
+
+			if _, _, err := provider.UpdateCertificate(ctx); err != nil {
+				t.Fatalf("renewing local certificate: %v", err)
+			}
+
+			if err := provider.VerifyCertificate(ctx); err != nil {
+				t.Fatalf("verifying renewed certificate: %v", err)
 			}
 		})
 	}
