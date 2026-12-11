@@ -2,6 +2,7 @@ package reconcilers
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"time"
 
@@ -24,6 +25,10 @@ import (
 const (
 	maxRevisions = 10
 )
+
+// ErrRevisionConflict is returned when the revision that should hold the desired
+// resources already exists but has other contents or another owner.
+var ErrRevisionConflict = stderrors.New("revision conflict")
 
 // RevisionReconciler is a struct with methods to reconcile EnvoyConfig revisions
 type RevisionReconciler struct {
@@ -140,7 +145,8 @@ func (r *RevisionReconciler) Reconcile(ctx context.Context) (ctrl.Result, error)
 	}
 
 	if !metav1.IsControlledBy(current, r.ec) || !marin3rv1alpha1.EqualEnvoyConfigRevisionSpec(currentSpec, desired.Spec) {
-		return ctrl.Result{}, fmt.Errorf("revision %s does not match the desired configuration and owner", current.Name)
+		return ctrl.Result{}, fmt.Errorf("%w: revision %s does not match the desired configuration and owner",
+			ErrRevisionConflict, current.Name)
 	}
 
 	list, err := revisions.List(ctx, r.client, r.Namespace())

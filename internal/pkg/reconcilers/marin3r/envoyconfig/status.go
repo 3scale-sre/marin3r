@@ -56,6 +56,19 @@ func IsStatusReconciled(ec *marin3rv1alpha1.EnvoyConfig, cacheState, publishedVe
 		ok = false
 	}
 
+	// A reconcile that reaches the status calculation found the desired revision
+	// consistent, so any previous conflict is resolved.
+	if meta.IsStatusConditionTrue(ec.Status.Conditions, marin3rv1alpha1.RevisionConflictCondition) {
+		meta.SetStatusCondition(&ec.Status.Conditions, metav1.Condition{
+			Type:    marin3rv1alpha1.RevisionConflictCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  "NoConflict",
+			Message: "The revision for the desired resources matches the desired configuration and owner",
+		})
+
+		ok = false
+	}
+
 	// Reconcile the CacheOutOfSyncCondition
 	if desiredVersion != publishedVersion && !meta.IsStatusConditionTrue(ec.Status.Conditions, marin3rv1alpha1.CacheOutOfSyncCondition) {
 		meta.SetStatusCondition(&ec.Status.Conditions, metav1.Condition{
@@ -126,4 +139,22 @@ func generateRevisionList(list *marin3rv1alpha1.EnvoyConfigRevisionList) []marin
 	}
 
 	return revisionList
+}
+
+// SetRevisionConflict records that the revision for the desired resources cannot be
+// used. It returns true if the status changed and needs to be persisted.
+func SetRevisionConflict(ec *marin3rv1alpha1.EnvoyConfig, message string) bool {
+	if cond := meta.FindStatusCondition(ec.Status.Conditions, marin3rv1alpha1.RevisionConflictCondition); cond != nil &&
+		cond.Status == metav1.ConditionTrue && cond.Message == message {
+		return false
+	}
+
+	meta.SetStatusCondition(&ec.Status.Conditions, metav1.Condition{
+		Type:    marin3rv1alpha1.RevisionConflictCondition,
+		Status:  metav1.ConditionTrue,
+		Reason:  "DesiredRevisionConflict",
+		Message: message,
+	})
+
+	return true
 }

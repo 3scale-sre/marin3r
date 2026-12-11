@@ -2,6 +2,7 @@ package reconcilers
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -742,5 +743,36 @@ func TestRetentionPreservesSelectedRollback(t *testing.T) {
 
 	if len(deleted) != 1 || deleted[0].Spec.Version != "bad" || r.revisionList.Items[0].Spec.Version != "good" {
 		t.Fatalf("retention removed selected rollback: deleted=%v retained=%v", deleted, r.revisionList.Items)
+	}
+}
+
+func TestRevisionReconciler_ReportsRevisionConflict(t *testing.T) {
+	ec := &marin3rv1alpha1.EnvoyConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "ec", Namespace: "test", UID: "ec-uid"},
+		Spec:       marin3rv1alpha1.EnvoyConfigSpec{NodeID: "node"},
+	}
+
+	r := testRevisionReconcilerBuilder(s, ec)
+	if _, err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	existing := r.newRevisionForCurrentResources()
+	if err := r.client.Get(context.Background(), client.ObjectKeyFromObject(existing), existing); err != nil {
+		t.Fatal(err)
+	}
+
+	// Contents differ from what the EnvoyConfig desires under this name.
+	existing.Spec.Resources = []marin3rv1alpha1.Resource{{
+		Type:  envoy.Cluster,
+		Value: &runtime.RawExtension{Raw: []byte(`{"name":"squatter"}`)},
+	}}
+	if err := r.client.Update(context.Background(), existing); err != nil {
+		t.Fatal(err)
+	}
+
+	r = NewRevisionReconciler(context.Background(), r.logger, r.client, s, ec)
+	if _, err := r.Reconcile(context.Background()); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("expected ErrRevisionConflict, got %v", err)
 	}
 }

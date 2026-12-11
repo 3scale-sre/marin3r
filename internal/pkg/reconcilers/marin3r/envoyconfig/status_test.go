@@ -6,6 +6,7 @@ import (
 
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
@@ -335,5 +336,31 @@ func Test_generateRevisionList(t *testing.T) {
 				t.Errorf("generateRevisionList() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRevisionConflictCondition(t *testing.T) {
+	ec := &marin3rv1alpha1.EnvoyConfig{}
+	list := &marin3rv1alpha1.EnvoyConfigRevisionList{}
+
+	if !SetRevisionConflict(ec, "conflict") {
+		t.Fatal("first conflict must request a status update")
+	}
+
+	if SetRevisionConflict(ec, "conflict") {
+		t.Fatal("repeated identical conflict must not request a status update")
+	}
+
+	if !meta.IsStatusConditionTrue(ec.Status.Conditions, marin3rv1alpha1.RevisionConflictCondition) {
+		t.Fatal("conflict condition not set")
+	}
+
+	// A reconcile that reaches the status calculation has no conflict.
+	if IsStatusReconciled(ec, marin3rv1alpha1.InSyncState, ec.GetEnvoyResourcesVersion(), list) {
+		t.Fatal("clearing the conflict must request a status update")
+	}
+
+	if !meta.IsStatusConditionFalse(ec.Status.Conditions, marin3rv1alpha1.RevisionConflictCondition) {
+		t.Fatalf("conflict condition not cleared: %#v", ec.Status.Conditions)
 	}
 }

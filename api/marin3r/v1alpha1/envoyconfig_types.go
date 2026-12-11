@@ -39,6 +39,13 @@ const (
 	// tainted
 	RollbackFailedCondition string = "RollbackFailed"
 
+	// RevisionConflictCondition indicates that the EnvoyConfigRevision that
+	// should hold the desired resources already exists but has different
+	// contents or is not controlled by this EnvoyConfig. Nothing new is
+	// published until the conflicting revision is deleted; the previously
+	// selected revision stays in place.
+	RevisionConflictCondition string = "RevisionConflict"
+
 	/* State */
 
 	//InSyncState indicates that a EnvoyConfig object has its resources spec

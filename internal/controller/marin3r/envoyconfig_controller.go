@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/3scale-sre/basereconciler/reconciler"
 	reconciler_util "github.com/3scale-sre/basereconciler/util"
@@ -72,6 +73,17 @@ func (r *EnvoyConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	)
 
 	reconcilerResult, err := revisionReconciler.Reconcile(ctx)
+	if errors.Is(err, envoyconfig.ErrRevisionConflict) {
+		// Surface the conflict; the previously selected revision stays published.
+		if envoyconfig.SetRevisionConflict(ec, err.Error()) {
+			if updateErr := r.Client.Status().Update(ctx, ec); updateErr != nil {
+				logger.Error(updateErr, "unable to update EnvoyConfig status")
+			}
+		}
+
+		return reconcilerResult, err
+	}
+
 	if !reconcilerResult.IsZero() || err != nil {
 		return reconcilerResult, err
 	}
