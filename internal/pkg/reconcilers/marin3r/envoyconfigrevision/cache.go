@@ -10,7 +10,6 @@ import (
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
 	xdss "github.com/3scale-sre/marin3r/internal/pkg/discoveryservice/xdss"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfigrevision/discover"
-	"github.com/davecgh/go-spew/spew"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -196,12 +195,6 @@ func (r *CacheReconciler) GenerateSnapshot(ctx context.Context, req types.Namesp
 				}
 
 				res = r.generator.NewGenericSecret(resourceDefinition.GenerateFromOpaqueSecret.Alias, string(s.Data[resourceDefinition.GenerateFromOpaqueSecret.Key]))
-				m := envoy_serializer.NewResourceMarshaller(envoy_serializer.YAML, envoy.APIv3)
-				yaml, _ := m.Marshal(res)
-
-				fmt.Println("###################################")
-				spew.Dump(yaml)
-				fmt.Println("###################################")
 			} else {
 				return nil, resourceLoaderError(
 					req, resourceDefinition, field.NewPath("spec", "resources").Index(idx),
