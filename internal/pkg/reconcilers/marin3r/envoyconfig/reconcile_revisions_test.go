@@ -8,6 +8,7 @@ import (
 
 	envoy "github.com/3scale-sre/marin3r/api/envoy"
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
+	"github.com/3scale-sre/marin3r/api/pkg/util"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfig/filters"
 	k8sutil "github.com/3scale-sre/marin3r/internal/pkg/util/k8s"
 	"github.com/go-logr/logr"
@@ -531,27 +532,53 @@ func TestRevisionReconciler_TrustsOnlyTrackedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, name := range []string{"trusted", "forged"} {
+	resources := []marin3rv1alpha1.Resource{{
+		Type:  envoy.Cluster,
+		Value: &runtime.RawExtension{Raw: []byte(`{"name":"history"}`)},
+	}}
+	trustedVersion := util.Hash(resources)
+
+	tracked := []marin3rv1alpha1.EnvoyConfigRevision{}
+
+	// "trusted" is tracked and its version is the hash of its contents;
+	// "tampered" is tracked but its contents do not match its version;
+	// "forged" matches its contents but is not tracked.
+	for _, name := range []string{"trusted", "tampered", "forged"} {
 		history := current.DeepCopy()
 		history.Name, history.UID, history.ResourceVersion = name, types.UID(name), ""
-		history.Spec.Version = name
+		history.Spec.Version = trustedVersion
+		history.Spec.Resources = resources
 		history.Status = marin3rv1alpha1.EnvoyConfigRevisionStatus{}
+
+		switch name {
+		case "tampered":
+			history.Spec.Version = "tampered-version"
+			history.Spec.Resources = []marin3rv1alpha1.Resource{{
+				Type:  envoy.Cluster,
+				Value: &runtime.RawExtension{Raw: []byte(`{"name":"changed-after-the-fact"}`)},
+			}}
+		case "forged":
+			history.Spec.Version = trustedVersion + "-forged"
+			history.Spec.Resources = resources
+		}
 
 		if err := r.client.Create(context.Background(), history); err != nil {
 			t.Fatal(err)
 		}
 
-		if name == "trusted" {
-			ec.Status.ConfigRevisions = generateRevisionList(&marin3rv1alpha1.EnvoyConfigRevisionList{Items: []marin3rv1alpha1.EnvoyConfigRevision{*history}})
+		if name != "forged" {
+			tracked = append(tracked, *history)
 		}
 	}
+
+	ec.Status.ConfigRevisions = generateRevisionList(&marin3rv1alpha1.EnvoyConfigRevisionList{Items: tracked})
 	// A fresh reconciler reconstructs history from the EnvoyConfig status.
 	r = NewRevisionReconciler(context.Background(), r.logger, r.client, s, ec)
 	if _, err := r.Reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
-	if r.PublishedVersion() != "trusted" || len(r.GetRevisionList().Items) != 2 {
+	if r.PublishedVersion() != trustedVersion || len(r.GetRevisionList().Items) != 2 {
 		t.Fatalf("unexpected rollback: version=%s revisions=%v", r.PublishedVersion(), r.GetRevisionList().Items)
 	}
 }

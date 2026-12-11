@@ -7,6 +7,7 @@ import (
 
 	"github.com/3scale-sre/marin3r/api/envoy"
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
+	"github.com/3scale-sre/marin3r/api/pkg/util"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfig/filters"
 	"github.com/3scale-sre/marin3r/internal/pkg/reconcilers/marin3r/envoyconfig/revisions"
 	"github.com/go-logr/logr"
@@ -167,7 +168,8 @@ func (r *RevisionReconciler) Reconcile(ctx context.Context) (ctrl.Result, error)
 
 		for _, ref := range r.ec.Status.ConfigRevisions {
 			if ref.Ref.UID != "" && ref.Ref.UID == ecr.UID && ref.Ref.Name == ecr.Name &&
-				ref.Ref.Namespace == ecr.Namespace && ref.Version == ecr.Spec.Version {
+				ref.Ref.Namespace == ecr.Namespace && ref.Version == ecr.Spec.Version &&
+				versionMatchesContents(&ecr) {
 				trusted = append(trusted, ecr)
 
 				break
@@ -196,6 +198,36 @@ func (r *RevisionReconciler) Reconcile(ctx context.Context) (ctrl.Result, error)
 	log.Info(fmt.Sprintf("CacheState is %s after revision reconcile", cacheState))
 
 	return ctrl.Result{}, nil
+}
+
+// versionMatchesContents reports whether a revision's version is the hash of its
+// resources. Revision specs were mutable before the admission webhook enforced
+// immutability, so a tracked identity alone does not prove the contents are the
+// ones that were originally recorded.
+func versionMatchesContents(ecr *marin3rv1alpha1.EnvoyConfigRevision) bool {
+	resources := ecr.Spec.Resources
+
+	if ecr.Spec.EnvoyResources != nil {
+		converted, err := ecr.Spec.EnvoyResources.Resources(ecr.GetSerialization())
+		if err != nil {
+			return false
+		}
+
+		resources = converted
+	}
+
+	if util.Hash(resources) == ecr.Spec.Version {
+		return true
+	}
+
+	// Empty resource lists are omitted on persistence, so a revision created
+	// from an empty (non-nil) list is read back with a nil one.
+	if len(resources) == 0 {
+		return util.Hash([]marin3rv1alpha1.Resource(nil)) == ecr.Spec.Version ||
+			util.Hash([]marin3rv1alpha1.Resource{}) == ecr.Spec.Version
+	}
+
+	return false
 }
 
 // getVersionToPublish takes an EnvoyConfigRevisionList and returns the version that should be
