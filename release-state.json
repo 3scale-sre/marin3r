@@ -164,6 +164,16 @@
       "catalog_base": "83153e3326f5f52af2fcf6d05de895a38e62d0c6",
       "worktree": "985a3c77eac45ab4906ca7be3c54dda6ab6caba5",
       "abandon_reason": "Superseded before artifact publication by main@36b176d52ee2538b913df8c916e7dd63bdd99b80"
+    },
+    {
+      "version": "0.13.7-alpha.5",
+      "channel": "alpha",
+      "source": "36b176d52ee2538b913df8c916e7dd63bdd99b80",
+      "request": "49376998972",
+      "phase": "reserved",
+      "digests": {},
+      "catalog_base": "0fc7bac04ff8264c3e19eebc41c9ccb68be00f46",
+      "worktree": "b4a02f22ebdaa9f550025536a976d7048d6750cc"
     }
   ],
   "baseline": "0.13.6-alpha.4"
