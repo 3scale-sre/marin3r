@@ -14,9 +14,9 @@ jobs:
     if: >-
       github.event.pull_request.merged == true &&
       !contains(github.event.pull_request.labels.*.name, 'automated/release')
-    uses: 3scale-sre/release-workflows/.github/workflows/operator-release.yaml@ac699fb40cc4c0e0e2d0c8e88ff502624dfbbfdd
+    uses: 3scale-sre/release-workflows/.github/workflows/operator-release.yaml@934df50c1b8507561db302c24f0b68b61442e7cd
     with:
-      implementation_ref: ac699fb40cc4c0e0e2d0c8e88ff502624dfbbfdd
+      implementation_ref: 934df50c1b8507561db302c24f0b68b61442e7cd
       package: marin3r
       mode: alpha
     secrets:
