@@ -131,6 +131,16 @@
       "catalog_base": "3198d6fb75b7c89c7ca736e0d12ecd8cb2d738b6",
       "worktree": "b7293205c5b8b415ba62ff432aae6b3863a9eeca",
       "snapshot": "b7293205c5b8b415ba62ff432aae6b3863a9eeca"
+    },
+    {
+      "version": "0.13.7-alpha.2",
+      "channel": "alpha",
+      "source": "74c55ef02e81006efaa51b68aad3e93f97dbd52f",
+      "request": "49278528680",
+      "phase": "reserved",
+      "digests": {},
+      "catalog_base": "1f19b39fe006b82d2d94685ee0ad3b24853e453c",
+      "worktree": "3e78152ab150da0d1a905cd8fc8b2ab1e61fd094"
     }
   ],
   "baseline": "0.13.6-alpha.4"
