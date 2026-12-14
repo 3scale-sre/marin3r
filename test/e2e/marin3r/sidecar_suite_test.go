@@ -14,9 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/phayes/freeport"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,62 +24,17 @@ var _ = Describe("Envoy sidecars", func() {
 	var testNamespace string
 
 	BeforeEach(func() {
-		// Create a namespace for each block
-		testNamespace = "test-ns-" + nameGenerator.Generate()
-
-		// Add any setup steps that needs to be executed before each test
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-
-		err := k8sClient.Create(context.Background(), ns)
-		Expect(err).ToNot(HaveOccurred())
-
-		n := &corev1.Namespace{}
-		Eventually(func() bool {
-			err := k8sClient.Get(context.Background(), types.NamespacedName{Name: testNamespace}, n)
-
-			return err == nil
-		}, timeout, poll).Should(BeTrue())
+		// Suite setup assigns one namespace exclusively to this Ginkgo process.
+		testNamespace = workloadNamespace()
 
 		By("creating a DiscoveryService instance")
-		ds = &operatorv1alpha1.DiscoveryService{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "instance",
-				Namespace: testNamespace,
-			},
-			Spec: operatorv1alpha1.DiscoveryServiceSpec{
-				Debug: ptr.To(true),
-			},
-		}
-		err = k8sClient.Create(context.Background(), ds)
-		Expect(err).ToNot(HaveOccurred())
-
-		Eventually(func() int {
-			dep := &appsv1.Deployment{}
-			key := types.NamespacedName{
-				Name:      "marin3r-instance",
-				Namespace: testNamespace,
-			}
-			if err := k8sClient.Get(context.Background(), key, dep); err != nil {
-				return 0
-			}
-
-			return int(dep.Status.ReadyReplicas)
-		}, timeout, poll).Should(Equal(1))
-	})
-
-	AfterEach(func() {
-
-		// Delete the namespace
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-		logger.Info("Cleanup", "Namespace", testNamespace)
-		err := k8sClient.Delete(context.Background(), ns, client.PropagationPolicy(metav1.DeletePropagationForeground))
-		Expect(err).ToNot(HaveOccurred())
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var err error
+		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
+			types.NamespacedName{Name: "instance", Namespace: testNamespace},
+			operatorv1alpha1.DiscoveryServiceSpec{Debug: ptr.To(true)})
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	Context("Sidecar injection", func() {
@@ -115,6 +68,7 @@ var _ = Describe("Envoy sidecars", func() {
 			Eventually(func() error {
 				return k8sClient.Create(context.Background(), ec)
 			}, timeout, poll).ShouldNot(HaveOccurred())
+			cleanup.Add(ec)
 
 			By("creating a Deployment with the required labels and annotations")
 			key = types.NamespacedName{Name: "nginx", Namespace: testNamespace}
@@ -122,11 +76,12 @@ var _ = Describe("Envoy sidecars", func() {
 			Eventually(func() error {
 				return k8sClient.Create(context.Background(), dep)
 			}, timeout, poll).ShouldNot(HaveOccurred())
+			cleanup.Add(dep)
 
 			selector := client.MatchingLabels{testutil.DeploymentLabelKey: testutil.DeploymentLabelValue}
-			Eventually(func() int {
-				return testutil.ReadyReplicas(k8sClient, testNamespace, selector)
-			}, timeout, poll).Should(Equal(1))
+			Eventually(func() error {
+				return testutil.DeploymentReady(context.Background(), k8sClient, testNamespace, dep.Name, "")
+			}, timeout, poll).Should(Succeed())
 
 			By("checking that the Pods were mutated to add the envoy sidecar")
 			podList := &corev1.PodList{}

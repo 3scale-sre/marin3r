@@ -32,12 +32,56 @@ jobs:
         run: |
           make test TEST_GH_ACTIONS_OUTPUT=true
 
-  test-e2e:
+  e2e:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: e2e-kustomize
+            target: e2e-test
+            timeout: 45
+          - name: e2e-olm-selected
+            target: e2e-olm-selected
+            timeout: 60
+          - name: e2e-olm-upgrade
+            target: e2e-olm-upgrade
+            timeout: 75
+    env:
+      # Hosted runners use the supported kind/docker provider; the Makefile
+      # still defaults to podman for local developer runs.
+      CONTAINER_TOOL: docker
+      TEST_GH_ACTIONS_OUTPUT: "true"
+      E2E_TARGET: ${{ matrix.target }}
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Run e2e tests
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.0"
+
+      - name: Free disk space
         run: |
-          make e2e-test TEST_GH_ACTIONS_OUTPUT=true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+
+      - name: Install upgrade registry prerequisite
+        if: matrix.target == 'e2e-olm-upgrade'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+
+      - name: Run e2e lane
+        run: make "$E2E_TARGET" RAISE_INOTIFY=yes
+
+
+      - name: Upload lane artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tmp/e2e/
+          if-no-files-found: warn

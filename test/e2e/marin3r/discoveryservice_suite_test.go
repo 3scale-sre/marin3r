@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 
 	testutil "github.com/3scale-sre/marin3r/test/e2e/util"
 	. "github.com/onsi/ginkgo/v2"
@@ -21,72 +22,25 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 	var ds *operatorv1alpha1.DiscoveryService
 
 	BeforeEach(func() {
-		// Create a namespace for each block
-		testNamespace = "test-ns-" + nameGenerator.Generate()
-
-		// Add any setup steps that needs to be executed before each test
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-
-		err := k8sClient.Create(context.Background(), ns)
-		Expect(err).ToNot(HaveOccurred())
-
-		n := &corev1.Namespace{}
-		Eventually(func() bool {
-			err := k8sClient.Get(context.Background(), types.NamespacedName{Name: testNamespace}, n)
-
-			return err == nil
-		}, timeout, poll).Should(BeTrue())
-
-		By("creating a DiscoveryService instance")
-		ds = &operatorv1alpha1.DiscoveryService{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "instance",
-				Namespace: testNamespace,
-			},
-			Spec: operatorv1alpha1.DiscoveryServiceSpec{},
-		}
-		err = k8sClient.Create(context.Background(), ds)
-		Expect(err).ToNot(HaveOccurred())
-		Eventually(func() bool {
-			key := types.NamespacedName{Name: "instance", Namespace: testNamespace}
-			err := k8sClient.Get(context.Background(), key, ds)
-
-			return err == nil
-		}, timeout, poll).Should(BeTrue())
-
-	})
-
-	AfterEach(func() {
-
-		// Delete the namespace
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-		logger.Info("Cleanup", "Namespace", testNamespace)
-		err := k8sClient.Delete(context.Background(), ns, client.PropagationPolicy(metav1.DeletePropagationForeground))
-		Expect(err).ToNot(HaveOccurred())
+		testNamespace = workloadNamespace()
+		By("creating a DiscoveryService instance and waiting for its completed rollout")
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var err error
+		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
+			types.NamespacedName{Name: "instance", Namespace: testNamespace},
+			operatorv1alpha1.DiscoveryServiceSpec{})
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	Context("DiscoveryService installation and lifecycle", func() {
+		var deployment *appsv1.Deployment
 
 		BeforeEach(func() {
-			By("waiting for the Deployment to be ready")
-			Eventually(func() int {
-				dep := &appsv1.Deployment{}
-				key := types.NamespacedName{
-					Name:      "marin3r-instance",
-					Namespace: testNamespace,
-				}
-				if err := k8sClient.Get(context.Background(), key, dep); err != nil {
-					return 0
-				}
-
-				return int(dep.Status.ReadyReplicas)
-			}, timeout, poll).Should(Equal(1))
+			deployment = &appsv1.Deployment{}
+			Expect(k8sClient.Get(context.Background(), types.NamespacedName{
+				Name: ds.OwnedObjectName(), Namespace: testNamespace,
+			}, deployment)).To(Succeed())
 		})
 
 		It("triggers a rollout on certificate change", func() {
@@ -97,59 +51,39 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 					Namespace: testNamespace,
 				},
 			}
-			generation := ds.GetGeneration()
-			err := k8sClient.Delete(context.Background(), serverCert)
-			Expect(err).ToNot(HaveOccurred())
+			generation := deployment.Generation
+			Expect(k8sClient.Delete(context.Background(), serverCert)).To(Succeed())
 
-			By("waiting for the Deployment generation to increase")
-			Eventually(func() bool {
-				dep := &appsv1.Deployment{}
-				key := types.NamespacedName{
-					Name:      "marin3r-instance",
-					Namespace: testNamespace,
+			By("waiting for a new Deployment generation and its completed rollout")
+			Eventually(func() error {
+				if err := k8sClient.Get(context.Background(), client.ObjectKeyFromObject(deployment), deployment); err != nil {
+					return err
 				}
-				err := k8sClient.Get(context.Background(), key, dep)
-				Expect(err).ToNot(HaveOccurred())
+				if deployment.Generation <= generation {
+					return fmt.Errorf("Deployment generation %d has not advanced past %d", deployment.Generation, generation)
+				}
 
-				return dep.GetGeneration() > generation
-			}, timeout, poll).Should(BeTrue())
-
-			By("waiting for the ready replicas to be 1")
-			Eventually(func() int {
-				return testutil.ReadyReplicas(
-					k8sClient,
-					testNamespace,
-					client.MatchingLabels{
-						"app.kubernetes.io/name":       "marin3r",
-						"app.kubernetes.io/managed-by": "marin3r-operator",
-						"app.kubernetes.io/component":  "discovery-service",
-						"app.kubernetes.io/instance":   ds.GetName(),
-					},
-				)
-			}, timeout, poll).Should(Equal(1))
+				return testutil.DeploymentReady(context.Background(), k8sClient, testNamespace, deployment.Name, "")
+			}, timeout, poll).Should(Succeed())
 		})
 
 		It("reconciles the discovery service deployment", func() {
-
+			generation := deployment.Generation
 			patch := client.MergeFrom(ds.DeepCopy())
 			ds.Spec.Debug = ptr.To(true)
-			generation := ds.GetGeneration()
-			err := k8sClient.Patch(context.Background(), ds, patch)
-			Expect(err).ToNot(HaveOccurred())
+			Expect(k8sClient.Patch(context.Background(), ds, patch)).To(Succeed())
 
-			By("waiting for the Deployment generation to increase")
-			Eventually(func() bool {
-				dep := &appsv1.Deployment{}
-				key := types.NamespacedName{
-					Name:      "marin3r-instance",
-					Namespace: testNamespace,
+			By("waiting for a new Deployment generation and its completed rollout")
+			Eventually(func() error {
+				if err := k8sClient.Get(context.Background(), client.ObjectKeyFromObject(deployment), deployment); err != nil {
+					return err
 				}
-				err := k8sClient.Get(context.Background(), key, dep)
-				Expect(err).ToNot(HaveOccurred())
+				if deployment.Generation <= generation {
+					return fmt.Errorf("Deployment generation %d has not advanced past %d", deployment.Generation, generation)
+				}
 
-				return dep.GetGeneration() > generation
-			}, timeout, poll).Should(BeTrue())
+				return testutil.DeploymentReady(context.Background(), k8sClient, testNamespace, deployment.Name, "")
+			}, timeout, poll).Should(Succeed())
 		})
-
 	})
 })

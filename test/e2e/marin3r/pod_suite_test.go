@@ -16,9 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/phayes/freeport"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,63 +26,18 @@ var _ = Describe("Envoy pods", func() {
 	var testNamespace string
 
 	BeforeEach(func() {
-		// Create a namespace for each block
-		testNamespace = "test-ns-" + nameGenerator.Generate()
-
-		// Add any setup steps that needs to be executed before each test
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-
-		err := k8sClient.Create(context.Background(), ns)
-		Expect(err).ToNot(HaveOccurred())
-
-		n := &corev1.Namespace{}
-		Eventually(func() bool {
-			err := k8sClient.Get(context.Background(), types.NamespacedName{Name: testNamespace}, n)
-
-			return err == nil
-		}, timeout, poll).Should(BeTrue())
+		// Suite setup assigns one namespace exclusively to this Ginkgo process.
+		testNamespace = workloadNamespace()
 
 		By("creating a DiscoveryService instance")
-		ds = &operatorv1alpha1.DiscoveryService{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "instance",
-				Namespace: testNamespace,
-			},
-			Spec: operatorv1alpha1.DiscoveryServiceSpec{
-				Debug: ptr.To(true),
-			},
-		}
-		err = k8sClient.Create(context.Background(), ds)
-		Expect(err).ToNot(HaveOccurred())
+		ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
+		defer cancel()
+		var err error
+		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
+			types.NamespacedName{Name: "instance", Namespace: testNamespace},
+			operatorv1alpha1.DiscoveryServiceSpec{Debug: ptr.To(true)})
+		Expect(err).NotTo(HaveOccurred())
 
-		Eventually(func() int {
-			dep := &appsv1.Deployment{}
-			key := types.NamespacedName{
-				Name:      "marin3r-instance",
-				Namespace: testNamespace,
-			}
-			if err := k8sClient.Get(context.Background(), key, dep); err != nil {
-				return 0
-			}
-
-			return int(dep.Status.ReadyReplicas)
-		}, 600*time.Second, poll).Should(Equal(1))
-
-	})
-
-	AfterEach(func() {
-
-		// Delete the namespace
-		ns := &corev1.Namespace{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-			ObjectMeta: metav1.ObjectMeta{Name: testNamespace},
-		}
-		logger.Info("Cleanup", "Namespace", testNamespace)
-		err := k8sClient.Delete(context.Background(), ns, client.PropagationPolicy(metav1.DeletePropagationForeground))
-		Expect(err).ToNot(HaveOccurred())
 	})
 
 	Context("Envoy Pod with xDS configured", func() {
@@ -118,6 +71,7 @@ var _ = Describe("Envoy pods", func() {
 			Eventually(func() error {
 				return k8sClient.Create(context.Background(), ec)
 			}, timeout, poll).ShouldNot(HaveOccurred())
+			cleanup.Add(ec)
 
 			By("deploying a Pod that will consume the EnvoyConfig through xDS")
 			key = types.NamespacedName{Name: "test-pod", Namespace: testNamespace}
@@ -126,11 +80,11 @@ var _ = Describe("Envoy pods", func() {
 			Eventually(func() error {
 				return k8sClient.Create(context.Background(), pod)
 			}, timeout, poll).ShouldNot(HaveOccurred())
+			cleanup.Add(pod)
 
-			selector := client.MatchingLabels{testutil.PodLabelKey: testutil.PodLabelValue}
-			Eventually(func() int {
-				return testutil.ReadyReplicas(k8sClient, testNamespace, selector)
-			}, timeout, poll).Should(Equal(1))
+			Eventually(func() error {
+				return testutil.StandalonePodReady(context.Background(), k8sClient, pod)
+			}, timeout, poll).Should(Succeed())
 
 			By(fmt.Sprintf("forwarding the Pod's port to localhost: %v", localPort))
 			stopCh = make(chan struct{})
@@ -156,9 +110,9 @@ var _ = Describe("Envoy pods", func() {
 		})
 
 		AfterEach(func() {
-			close(stopCh)
-			err := k8sClient.Delete(context.Background(), ec)
-			Expect(err).ToNot(HaveOccurred())
+			if stopCh != nil {
+				close(stopCh)
+			}
 		})
 
 		It("will reply with 200 ok to any request", func() {
@@ -234,6 +188,7 @@ var _ = Describe("Envoy pods", func() {
 
 					err = k8sClient.Create(context.Background(), secret)
 					Expect(err).ToNot(HaveOccurred())
+					cleanup.Add(secret)
 				}
 
 				By("updating the envoy resources with an https listener")

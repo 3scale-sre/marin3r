@@ -2,30 +2,25 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func ReadyReplicas(k8sClient client.Client, namespace string, matchingLabels client.MatchingLabels) int {
-	podList := &corev1.PodList{}
-	_ = k8sClient.List(
-		context.Background(),
-		podList,
-		[]client.ListOption{matchingLabels, client.InNamespace(namespace)}...,
-	)
-
-	readyCount := 0
-
-	for _, pod := range podList.Items {
-		if cond := GetPodCondition(pod.Status.Conditions, corev1.PodReady); cond != nil {
-			if cond.Status == corev1.ConditionTrue {
-				readyCount++
-			}
-		}
+// StandalonePodReady checks the exact fixture Pod, never a label-matching
+// replacement or a ready Pod left behind by a different owner.
+func StandalonePodReady(ctx context.Context, c client.Client, expected *corev1.Pod) error {
+	pod := &corev1.Pod{}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(expected), pod); err != nil {
+		return fmt.Errorf("get fixture Pod: %w", err)
 	}
 
-	return readyCount
+	if expected.UID == "" || pod.UID != expected.UID || len(pod.OwnerReferences) != 0 {
+		return fmt.Errorf("pod %s does not have the expected standalone identity %s", pod.Name, expected.UID)
+	}
+
+	return runningPod(pod)
 }
 
 func GetPodCondition(conditions []corev1.PodCondition, conditionType corev1.PodConditionType) *corev1.PodCondition {

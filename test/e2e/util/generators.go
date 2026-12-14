@@ -2,12 +2,14 @@ package e2e
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	envoy "github.com/3scale-sre/marin3r/api/envoy"
 	"github.com/3scale-sre/marin3r/api/envoy/defaults"
 	envoy_serializer "github.com/3scale-sre/marin3r/api/envoy/serializer"
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
+	operatorimage "github.com/3scale-sre/marin3r/api/pkg/image"
 	k8sutil "github.com/3scale-sre/marin3r/internal/pkg/util/k8s"
 	"github.com/3scale-sre/marin3r/internal/pkg/util/pki"
 	envoy_config_cluster_v3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
@@ -30,6 +32,17 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+// HelperImage uses the run's candidate image for helper containers. Outside the
+// harness it follows the same generated default and MARIN3R_IMAGE override as
+// the operator instead of assuming an unrelated locally loaded :test tag.
+func HelperImage() string {
+	if image := os.Getenv("MARIN3R_E2E_OPERATOR_IMAGE"); image != "" {
+		return image
+	}
+
+	return operatorimage.Current()
+}
+
 const (
 	DeploymentLabelKey   string = "app"
 	DeploymentLabelValue string = "nginx"
@@ -40,7 +53,7 @@ const (
 func GeneratePod(key types.NamespacedName, nodeID, envoyAPI, envoyVersion, discoveryService string) *corev1.Pod {
 	initContainers := []corev1.Container{{
 		Name:  "init-manager",
-		Image: "quay.io/3scale-sre/marin3r:test",
+		Image: HelperImage(),
 		Args: []string{
 			"init-manager",
 			"--api-version", envoyAPI,
