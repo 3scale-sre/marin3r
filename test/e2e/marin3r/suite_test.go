@@ -50,13 +50,13 @@ var (
 	ds            *operatorv1alpha1.DiscoveryService
 	timeout       time.Duration = 300 * time.Second
 	poll          time.Duration = 5 * time.Second
-	cleanup       cleanupTracker
+	cleanup       testutil.FixtureCleanup
 )
 
 // Every spec runs in the workload namespace exclusively assigned to this Ginkgo
 // process, and must leave no test-owned roots behind for the next spec.
 var _ = BeforeEach(func() {
-	cleanup.reset()
+	cleanup.Reset()
 })
 
 var _ = AfterEach(func() {
@@ -66,7 +66,9 @@ var _ = AfterEach(func() {
 	if run == nil || k8sClient == nil {
 		return
 	}
-	cleanup.cleanup(context.Background(), workloadNamespace())
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	Expect(cleanup.Cleanup(ctx, k8sClient, workloadNamespace())).To(Succeed())
 })
 
 func TestAPIs(t *testing.T) {
@@ -87,7 +89,7 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
-	Expect(run.SetupFunctional(ctx, k8sClient)).To(Succeed())
+	Expect(run.Setup(ctx, k8sClient)).To(Succeed())
 
 	data, err := json.Marshal(run)
 	Expect(err).NotTo(HaveOccurred())

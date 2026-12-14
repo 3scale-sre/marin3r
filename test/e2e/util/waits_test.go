@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -171,5 +172,69 @@ func TestResourceOwnershipRetainsOldUIDGrandchildrenAndLeavesOLMResources(t *tes
 		if err := c.Get(ctx, client.ObjectKeyFromObject(object), object); err != nil {
 			t.Errorf("unrelated object %T/%s was removed: %v", object, object.GetName(), err)
 		}
+	}
+}
+
+func TestStandalonePodReadyRejectsOtherIdentitiesAndIncompleteContainers(t *testing.T) {
+	tests := []struct {
+		name      string
+		mutate    func(*corev1.Pod)
+		wantReady bool
+	}{
+		{name: "exact running standalone pod", wantReady: true},
+		{name: "replacement pod", mutate: func(p *corev1.Pod) { p.UID = "replacement" }},
+		{name: "controlled pod", mutate: func(p *corev1.Pod) {
+			p.OwnerReferences = []metav1.OwnerReference{{UID: "another-root"}}
+		}},
+		{name: "pending pod with stale ready condition", mutate: func(p *corev1.Pod) { p.Status.Phase = corev1.PodPending }},
+		{name: "container not running", mutate: func(p *corev1.Pod) { p.Status.ContainerStatuses[0].State.Running = nil }},
+		{name: "missing running image identity", mutate: func(p *corev1.Pod) { p.Status.ContainerStatuses[0].ImageID = "" }},
+		{name: "terminating pod", mutate: func(p *corev1.Pod) {
+			now := metav1.Now()
+			p.DeletionTimestamp, p.Finalizers = &now, []string{"test.example/hold"}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			expected := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "envoy", Namespace: "test", UID: "fixture"},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "envoy", Image: "envoy:test"}}},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning,
+					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+					ContainerStatuses: []corev1.ContainerStatus{{Name: "envoy", Ready: true, ImageID: "sha256:envoy",
+						State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}},
+			}
+
+			current := expected.DeepCopy()
+			if tt.mutate != nil {
+				tt.mutate(current)
+			}
+
+			c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(current).Build()
+			if err := StandalonePodReady(context.Background(), c, expected); (err == nil) != tt.wantReady {
+				t.Fatalf("StandalonePodReady() = %v, want ready %t", err, tt.wantReady)
+			}
+		})
+	}
+}
+
+func TestExactCSVSucceededRequiresNamedSuccessfulCSV(t *testing.T) {
+	for _, phase := range []string{"Succeeded", "Pending", "Replacing", ""} {
+		t.Run(phase, func(t *testing.T) {
+			csv := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "operators.coreos.com/v1alpha1", "kind": "ClusterServiceVersion",
+				"metadata": map[string]interface{}{"name": "marin3r.v1", "namespace": "install"},
+				"status":   map[string]interface{}{"phase": phase},
+			}}
+			c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(csv).Build()
+
+			if _, err := ExactCSVSucceeded(context.Background(), c, "install", csv.GetName()); (err == nil) != (phase == "Succeeded") {
+				t.Fatalf("ExactCSVSucceeded() = %v for phase %q", err, phase)
+			}
+
+			if _, err := ExactCSVSucceeded(context.Background(), c, "install", "different-csv"); err == nil {
+				t.Fatal("a different successful CSV satisfied the exact-name wait")
+			}
+		})
 	}
 }

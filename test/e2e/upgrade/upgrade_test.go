@@ -68,15 +68,15 @@ var _ = Describe("stable to current OLM upgrade", Ordered, func() {
 
 	It("creates the pre-upgrade fixture with the stable API", func() {
 		ctx := context.Background()
+		fixtureCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
 		nodeID = "upgrade-node"
 
-		discoveryService = &operatorv1alpha1.DiscoveryService{
-			ObjectMeta: metav1.ObjectMeta{Name: "instance", Namespace: workloadNamespace},
-			Spec:       operatorv1alpha1.DiscoveryServiceSpec{},
-		}
-		Expect(k8sClient.Create(ctx, discoveryService)).To(Succeed())
-
-		Expect(testutil.WaitForDeployment(ctx, k8sClient, workloadNamespace, discoveryDeployment, "")).To(Succeed())
+		var err error
+		discoveryService, err = cleanup.CreateDiscoveryService(fixtureCtx, k8sClient,
+			types.NamespacedName{Name: "instance", Namespace: workloadNamespace},
+			operatorv1alpha1.DiscoveryServiceSpec{})
+		Expect(err).NotTo(HaveOccurred())
 
 		envoyConfig = testutil.GenerateEnvoyConfig(
 			types.NamespacedName{Name: "upgrade-config", Namespace: workloadNamespace},
@@ -91,6 +91,7 @@ var _ = Describe("stable to current OLM upgrade", Ordered, func() {
 			nil,
 		)
 		Expect(k8sClient.Create(ctx, envoyConfig)).To(Succeed())
+		cleanup.Add(envoyConfig)
 
 		envoyDeployment = &operatorv1alpha1.EnvoyDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "envoy", Namespace: workloadNamespace},
@@ -102,8 +103,9 @@ var _ = Describe("stable to current OLM upgrade", Ordered, func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, envoyDeployment)).To(Succeed())
+		cleanup.Add(envoyDeployment)
 
-		waitForEnvoyDeploymentReady()
+		waitForEnvoyDeploymentReady(ctx)
 		expectBody(ctx, beforeUpgrade)
 
 		Expect(discoveryService).NotTo(BeNil())
@@ -177,12 +179,16 @@ var _ = Describe("stable to current OLM upgrade", Ordered, func() {
 
 		By("waiting for completed operator/webhook rollouts and ready candidate-image Pods")
 		for _, deployment := range []string{operatorDeployment, webhookDeployment} {
-			Expect(testutil.WaitForDeployment(ctx, k8sClient, run.InstallNamespace, deployment, run.Candidate.Image)).To(Succeed())
+			rolloutCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			err := testutil.WaitForDeployment(rolloutCtx, k8sClient, run.InstallNamespace, deployment, run.Candidate.Image)
+			cancel()
+			Expect(err).NotTo(HaveOccurred())
 		}
 	})
 
 	It("converges the existing DiscoveryService to the candidate image", func() {
-		ctx := context.Background()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
 
 		Expect(testutil.WaitForDeployment(ctx, k8sClient, workloadNamespace,
 			discoveryDeployment, run.Candidate.Image)).To(Succeed())
@@ -203,7 +209,7 @@ var _ = Describe("stable to current OLM upgrade", Ordered, func() {
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "envoy", Namespace: workloadNamespace}, currentED)).To(Succeed())
 		Expect(currentED.UID).To(Equal(envoyDeployment.UID))
 
-		waitForEnvoyDeploymentReady()
+		waitForEnvoyDeploymentReady(ctx)
 		expectBody(ctx, beforeUpgrade)
 	})
 
@@ -228,7 +234,7 @@ var _ = Describe("stable to current OLM upgrade", Ordered, func() {
 		).Spec
 		Expect(k8sClient.Patch(ctx, currentEC, patch)).To(Succeed())
 
-		waitForEnvoyDeploymentReady()
+		waitForEnvoyDeploymentReady(ctx)
 
 		// xDS delivery is asynchronous; use a fresh, bounded HTTP attempt on
 		// every observation of the existing workload.
@@ -249,31 +255,21 @@ func contains(values []string, wanted string) bool {
 func waitForCSV(ctx context.Context, name string) *unstructured.Unstructured {
 	var result *unstructured.Unstructured
 
-	Eventually(func() bool {
-		csv, err := testutil.GetOLMObject(ctx, k8sClient, testutil.ClusterServiceVersionGVK, name, run.InstallNamespace)
-		if err != nil || testutil.CSVPhase(csv) != "Succeeded" {
-			return false
-		}
-		result = csv
+	Eventually(func() error {
+		var err error
+		result, err = testutil.ExactCSVSucceeded(ctx, k8sClient, run.InstallNamespace, name)
 
-		return true
-	}, 900*time.Second, poll).Should(BeTrue(), "exact CSV %s did not reach Succeeded", name)
+		return err
+	}, 900*time.Second, poll).Should(Succeed(), "exact CSV %s did not reach Succeeded", name)
 
 	return result
 }
 
-func waitForEnvoyDeploymentReady() {
-	selector := client.MatchingLabels{
-		"app.kubernetes.io/name":       "marin3r",
-		"app.kubernetes.io/managed-by": "marin3r-operator",
-		"app.kubernetes.io/component":  "envoy-deployment",
-		"app.kubernetes.io/instance":   "envoy",
-	}
-
-	//nolint:contextcheck // ReadyReplicas is a context-free polling helper.
-	Eventually(func() int {
-		return testutil.ReadyReplicas(k8sClient, workloadNamespace, selector)
-	}, 600*time.Second, poll).Should(Equal(1))
+func waitForEnvoyDeploymentReady(ctx context.Context) {
+	Eventually(func() error {
+		return testutil.DeploymentReady(ctx, k8sClient, workloadNamespace,
+			"marin3r-envoydeployment-envoy", "")
+	}, 600*time.Second, poll).Should(Succeed())
 }
 
 func envoyPod(ctx context.Context) (corev1.Pod, error) {

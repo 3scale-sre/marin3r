@@ -136,7 +136,7 @@ if [[ ! -r /proc/sys/fs/inotify/max_user_instances ]]; then
 fi
 inotify_instances="$(cat /proc/sys/fs/inotify/max_user_instances)"
 if (( inotify_instances < 512 )); then
-	echo "fs.inotify.max_user_instances=$inotify_instances; at least 512 is required (host settings are never changed)" >&2
+	echo "fs.inotify.max_user_instances=$inotify_instances; at least 512 is required. Rerun the Make target with RAISE_INOTIFY=yes to raise it temporarily and restore it during teardown, or configure the host limit manually." >&2
 	exit 1
 fi
 case "$container_tool" in

@@ -213,7 +213,10 @@ fix-cover:
 
 # Every lane owns its infrastructure; Go owns candidate builds, installation,
 # namespace allocation and diagnostics. Parallelism is passed only to Ginkgo.
-E2E_PARALLELISM ?= 2
+# Preserve explicit CPU scaling in CI; native -p also depends on GOMAXPROCS.
+E2E_PARALLELISM ?= $(shell nproc)
+RAISE_INOTIFY ?= false
+E2E_INOTIFY_STATE ?= $(abspath $(TMP)/e2e-inotify-state)
 E2E_RUN_ID := $(if $(E2E_RUN_ID),$(E2E_RUN_ID),$(shell date -u +%Y%m%d-%H%M%S)-$(shell od -An -N4 -tx1 /dev/urandom | tr -d ' \n'))
 override E2E_ARTIFACTS := $(abspath $(if $(E2E_ARTIFACTS),$(E2E_ARTIFACTS),$(TMP)/e2e/$(E2E_RUN_ID)))
 override E2E_KUBECONFIG := $(E2E_ARTIFACTS)/kubeconfig
@@ -223,13 +226,28 @@ override E2E_INFRA_OWNER := $(shell od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export E2E_RUN_ID E2E_ARTIFACTS E2E_KUBECONFIG E2E_CLUSTER_NAME CONTAINER_TOOL
 export MARIN3R_E2E_BASELINE_CATALOG
 
+.PHONY: e2e-raise-inotify e2e-restore-inotify
+e2e-raise-inotify: ## Temporarily raise the host inotify limit, restoring with e2e-restore-inotify.
+	./hack/e2e/inotify.sh raise "$(E2E_INOTIFY_STATE)"
+
+e2e-restore-inotify: ## Restore the host inotify limit saved by e2e-raise-inotify.
+	./hack/e2e/inotify.sh restore "$(E2E_INOTIFY_STATE)"
+
 define run-e2e
 	@trap 'status=$$?; trap - EXIT; ./hack/e2e/cluster.sh delete \
 		--kind "$(KIND)" --name "$(E2E_CLUSTER_NAME)" \
 		--registry-name "$(E2E_REGISTRY_NAME)" --artifacts "$(E2E_ARTIFACTS)" \
 		--owner "$(E2E_INFRA_OWNER)" --container-tool "$(CONTAINER_TOOL)" || cleanup_status=$$?; \
+		if [ "$(RAISE_INOTIFY)" = yes ]; then \
+			$(MAKE) --no-print-directory e2e-restore-inotify \
+				E2E_INOTIFY_STATE="$(E2E_ARTIFACTS)/inotify-state" || cleanup_status=$$?; \
+		fi; \
 		if [ "$$status" -eq 0 ]; then status=$${cleanup_status:-0}; fi; exit $$status' EXIT; \
 	trap 'exit 130' INT; trap 'exit 143' TERM; \
+	if [ "$(RAISE_INOTIFY)" = yes ]; then \
+		$(MAKE) --no-print-directory e2e-raise-inotify \
+			E2E_INOTIFY_STATE="$(E2E_ARTIFACTS)/inotify-state"; \
+	fi; \
 	./hack/e2e/cluster.sh create \
 		--kind "$(KIND)" --name "$(E2E_CLUSTER_NAME)" \
 		--kubeconfig "$(E2E_KUBECONFIG)" --artifacts "$(E2E_ARTIFACTS)" --owner "$(E2E_INFRA_OWNER)" \
@@ -257,6 +275,7 @@ e2e-olm-selected: ## Run the OLM selected-namespace functional e2e lane.
 	$(run-e2e)
 
 e2e-olm-upgrade: export E2E_MODE = olm-upgrade
+e2e-olm-upgrade: grpcurl
 e2e-olm-upgrade: override E2E_PARALLELISM = 1
 e2e-olm-upgrade: E2E_SUITE = ./test/e2e/upgrade/...
 e2e-olm-upgrade: ## Run the serial stable-to-current OLM upgrade e2e lane.
@@ -389,6 +408,7 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GINKGO ?= $(LOCALBIN)/ginkgo
+GRPCURL ?= $(LOCALBIN)/grpcurl
 CRD_REFDOCS ?= $(LOCALBIN)/crd-ref-docs
 KIND ?= $(LOCALBIN)/kind
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
@@ -402,6 +422,7 @@ ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GINKGO_VERSION ?= $(shell go list -m -f "{{ .Version }}" github.com/onsi/ginkgo/v2)
+GRPCURL_VERSION ?= v1.9.3
 CRD_REFDOCS_VERSION ?= v0.3.0
 KIND_VERSION ?= v0.27.0
 
@@ -432,6 +453,11 @@ $(ENVTEST): $(LOCALBIN)
 ginkgo: $(GINKGO) ## Download ginkgo locally if necessary
 $(GINKGO):
 	$(call go-install-tool,$(GINKGO),github.com/onsi/ginkgo/v2/ginkgo,$(GINKGO_VERSION))
+
+.PHONY: grpcurl
+grpcurl: $(GRPCURL) ## Download grpcurl locally if necessary.
+$(GRPCURL): $(LOCALBIN)
+	$(call go-install-tool,$(GRPCURL),github.com/fullstorydev/grpcurl/cmd/grpcurl,$(GRPCURL_VERSION))
 
 .PHONY: crd-ref-docs
 crd-ref-docs: ## Download crd-ref-docs locally if necessary

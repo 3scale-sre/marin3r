@@ -32,13 +32,36 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func (r *Run) SetupFunctional(ctx context.Context, c client.Client) error {
-	if r.Mode != "kustomize" && r.Mode != "olm-selected" {
-		return fmt.Errorf("functional setup does not support lane %q", r.Mode)
+// Setup prepares every lane, installing the candidate only for functional lanes.
+// The upgrade scenario owns baseline installation and the subsequent transition.
+func (r *Run) Setup(ctx context.Context, c client.Client) error {
+	if r.Mode != "kustomize" && r.Mode != "olm-selected" && r.Mode != "olm-upgrade" {
+		return fmt.Errorf("setup does not support lane %q", r.Mode)
 	}
 
 	if err := r.CreateNamespaces(ctx, c); err != nil {
 		return err
+	}
+
+	if r.Mode == "olm-upgrade" {
+		baseline, err := r.ResolveBaseline(ctx)
+		if err != nil {
+			return err
+		}
+
+		r.Baseline = baseline
+
+		candidate, err := r.BuildCandidate(ctx, baseline.CandidateVersion, true)
+		if err != nil {
+			return err
+		}
+
+		r.UpgradeCatalog = r.Registry + "/marin3r-" + r.ID + "-upgrade-catalog:v" + candidate.Version
+		if err := r.BuildCatalog(ctx, r.UpgradeCatalog, baseline, candidate); err != nil {
+			return err
+		}
+
+		return r.WriteJSON("run.json", r)
 	}
 
 	candidate, err := r.BuildCandidate(ctx, "0.0.0-e2e-"+r.ID, r.Mode == "olm-selected")
@@ -155,12 +178,8 @@ func (r *Run) InstallOLM(ctx context.Context, c client.Client, catalog, csv stri
 	}
 
 	if err := awaitInstallation(ctx, "exact CSV "+csv+" and completed InstallPlan", 15*time.Minute, func(ctx context.Context) error {
-		installed, err := GetOLMObject(ctx, c, ClusterServiceVersionGVK, csv, r.InstallNamespace)
-		if err != nil {
+		if _, err := ExactCSVSucceeded(ctx, c, r.InstallNamespace, csv); err != nil {
 			return err
-		}
-		if CSVPhase(installed) != "Succeeded" {
-			return fmt.Errorf("CSV %s phase is %q", csv, CSVPhase(installed))
 		}
 		subscription, err := GetOLMObject(ctx, c, SubscriptionGVK, "marin3r", r.InstallNamespace)
 		if err != nil {
@@ -201,7 +220,12 @@ func (r *Run) InstallOLM(ctx context.Context, c client.Client, catalog, csv stri
 
 func (r *Run) waitForOperator(ctx context.Context, c client.Client, image string) error {
 	for _, name := range []string{"marin3r-controller-manager", "marin3r-controller-webhook"} {
-		if err := WaitForDeployment(ctx, c, r.InstallNamespace, name, image); err != nil {
+		rolloutCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		err := WaitForDeployment(rolloutCtx, c, r.InstallNamespace, name, image)
+
+		cancel()
+
+		if err != nil {
 			return err
 		}
 	}

@@ -91,26 +91,28 @@ var _ = Describe("OLM runtime identity namespace boundary", Serial, func() {
 })
 
 func assertSelectedAccess(ctx context.Context, namespace string, operatorClient, webhookClient client.Client) {
-	tracker := &cleanupTracker{}
+	tracker := &testutil.FixtureCleanup{}
 	defer func() {
 		if CurrentSpecReport().Failed() {
 			collectDiagnostics(ctx)
 		}
 
-		tracker.cleanup(ctx, namespace)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		Expect(tracker.Cleanup(cleanupCtx, k8sClient, namespace)).To(Succeed())
 	}()
 
 	discovery := &operatorv1alpha1.DiscoveryService{
 		ObjectMeta: metav1.ObjectMeta{Name: "e2e-boundary", Namespace: namespace},
 	}
 	Expect(k8sClient.Create(ctx, discovery)).To(Succeed())
-	tracker.add(discovery)
+	tracker.Add(discovery)
 
 	config := testutil.GenerateEnvoyConfig(types.NamespacedName{Name: "e2e-boundary", Namespace: namespace},
 		"e2e-boundary", envoy.APIv3, nil, nil,
 		[]envoy.Resource{testutil.DirectResponseRouteV3("boundary-route", "boundary")}, nil, nil, nil, nil)
 	Expect(k8sClient.Create(ctx, config)).To(Succeed())
-	tracker.add(config)
+	tracker.Add(config)
 
 	Expect(operatorClient.List(ctx, &marin3rv1alpha1.EnvoyConfigList{}, client.InNamespace(namespace))).To(Succeed())
 	Expect(operatorClient.Get(ctx, client.ObjectKeyFromObject(config), &marin3rv1alpha1.EnvoyConfig{})).To(Succeed())

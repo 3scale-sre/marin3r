@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
-	"sigs.k8s.io/yaml"
+	"k8s.io/apimachinery/pkg/util/uuid"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // CatalogServerImage matches the host-side opm version used to validate the FBC.
@@ -24,7 +25,7 @@ const CatalogServerImage = "quay.io/operator-framework/opm:v1.23.0@sha256:e8f666
 
 const catalogRepository = "quay.io/3scale-sre/marin3r-catalog"
 
-var immutableCatalog = regexp.MustCompile(`^.+@sha256:[a-f0-9]{64}$`)
+var immutableCatalog = regexp.MustCompile(`^[^\s@]+@sha256:[a-f0-9]{64}$`)
 
 // Baseline records the exact published input, independently of moving Git refs.
 type Baseline struct {
@@ -33,30 +34,17 @@ type Baseline struct {
 	Bundle           string   `json:"bundle"`
 	Version          string   `json:"version"`
 	CandidateVersion string   `json:"candidateVersion"`
-	CatalogCommit    string   `json:"catalogCommit,omitempty"`
 	Images           []string `json:"images"`
 }
 
 type catalogObject map[string]any
 
-// ResolveBaseline selects this project's highest published stable SemVer, not a
-// generic OLM graph head. An immutable override is resolved entirely from that
-// image, never from today's catalog branch.
+// ResolveBaseline freezes the published catalog before asking its registry API
+// for the stable graph head. An immutable override bypasses all moving inputs.
 func (r *Run) ResolveBaseline(ctx context.Context) (*Baseline, error) {
 	catalog := os.Getenv("MARIN3R_E2E_BASELINE_CATALOG")
-
-	var expectedCSV, commit string
-
 	if catalog == "" {
-		var err error
-
-		expectedCSV, commit, err = r.publishedStable(ctx)
-		if err != nil {
-			return nil, err
-		}
-
-		version := strings.TrimPrefix(expectedCSV, "marin3r.v")
-		ref := catalogRepository + ":v" + version
+		ref := catalogRepository + ":latest"
 		output, err := r.Command(ctx, r.RepoRoot, "skopeo", "inspect", "docker://"+ref, "--format", "{{.Digest}}")
 
 		if err != nil {
@@ -70,18 +58,14 @@ func (r *Run) ResolveBaseline(ctx context.Context) (*Baseline, error) {
 		return nil, fmt.Errorf("baseline catalog must be immutable (repository@sha256:digest): %q", catalog)
 	}
 
+	csv, err := r.catalogStableHead(ctx, catalog)
+	if err != nil {
+		return nil, err
+	}
+
 	objects, err := r.renderCatalog(ctx, catalog, false)
 	if err != nil {
 		return nil, err
-	}
-
-	csv, err := stableCSV(objects, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if expectedCSV != "" && csv != expectedCSV {
-		return nil, fmt.Errorf("published catalog stable version %s differs from pinned branch selection %s", csv, expectedCSV)
 	}
 
 	baseline, err := baselineIdentity(objects, csv, r.ID)
@@ -90,7 +74,6 @@ func (r *Run) ResolveBaseline(ctx context.Context) (*Baseline, error) {
 	}
 
 	baseline.Catalog = catalog
-	baseline.CatalogCommit = commit
 
 	if err := r.WriteJSON("baseline.json", baseline); err != nil {
 		return nil, err
@@ -99,145 +82,106 @@ func (r *Run) ResolveBaseline(ctx context.Context) (*Baseline, error) {
 	return baseline, nil
 }
 
-// publishedStable pins the catalog branch once. The publisher checkpoints a new
-// channel entry before publishing its catalog image, so unfinished ledger entries
-// must not become upgrade baselines. Legacy entries predate the ledger.
-func (r *Run) publishedStable(ctx context.Context) (string, string, error) {
-	output, err := r.Command(ctx, r.RepoRoot, "git", "ls-remote", "https://github.com/3scale-sre/marin3r.git", "refs/heads/catalog")
-	if err != nil {
-		return "", "", fmt.Errorf("resolving catalog branch: %w", err)
-	}
+func (r *Run) catalogStableHead(ctx context.Context, catalog string) (_ string, resultErr error) {
+	token := string(uuid.NewUUID())
+	name := "marin3r-e2e-catalog-" + r.ID + "-" + token
+	label := "marin3r.e2e.catalog=" + token
 
-	fields := strings.Fields(string(output))
-	if len(fields) != 2 {
-		return "", "", fmt.Errorf("expected one catalog branch, got %q", output)
-	}
-
-	commit := fields[0]
-	base := "https://raw.githubusercontent.com/3scale-sre/marin3r/" + commit + "/"
-
-	channelData, err := fetchCatalogFile(ctx, base+"catalog/marin3r/stable-channel.yaml")
-	if err != nil {
-		return "", "", err
-	}
-
-	var channel catalogObject
-	if err := yaml.Unmarshal(channelData, &channel); err != nil {
-		return "", "", fmt.Errorf("decoding stable channel: %w", err)
-	}
-
-	ledgerData, err := fetchCatalogFile(ctx, base+"release-state.json")
-	if err != nil {
-		return "", "", err
-	}
-
-	excluded, err := unpublishedVersions(ledgerData)
-	if err != nil {
-		return "", "", err
-	}
-
-	csv, err := stableCSV([]catalogObject{channel}, excluded)
-
-	return csv, commit, err
-}
-
-func fetchCatalogFile(ctx context.Context, url string) (_ []byte, resultErr error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("creating catalog request: %w", err)
-	}
-
-	client := &http.Client{Timeout: time.Minute}
-
-	response, err := client.Do(request)
-	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
-	}
-
+	// Find the container by its unique ownership label even when cancellation
+	// interrupts run after creation but before the runtime returns its ID.
 	defer func() {
-		resultErr = errors.Join(resultErr, response.Body.Close())
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+
+		output, err := r.Command(cleanupCtx, r.RepoRoot, r.Runtime, "ps", "--all", "--quiet", "--filter", "label="+label)
+		if err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("finding owned baseline catalog container: %w", err))
+
+			return
+		}
+
+		ids := strings.Fields(string(output))
+		if len(ids) == 0 {
+			return
+		}
+
+		_, err = r.Command(cleanupCtx, r.RepoRoot, r.Runtime, append([]string{"rm", "--force"}, ids...)...)
+		if err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("removing owned baseline catalog container: %w", err))
+		}
 	}()
 
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching %s: HTTP %d", url, response.StatusCode)
+	if _, err := r.Command(ctx, r.RepoRoot, r.Runtime, "run", "--detach", "--name", name, "--label", label, "--publish", "127.0.0.1::50051", catalog); err != nil {
+		return "", fmt.Errorf("starting baseline catalog %s: %w", catalog, err)
 	}
 
-	data, err := io.ReadAll(response.Body)
+	output, err := r.Command(ctx, r.RepoRoot, r.Runtime, "port", name, "50051/tcp")
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", url, err)
+		return "", fmt.Errorf("finding baseline catalog port: %w", err)
 	}
 
-	return data, nil
+	address := strings.TrimSpace(string(output))
+	host, port, err := net.SplitHostPort(address)
+
+	if err != nil || host != "127.0.0.1" || port == "" {
+		return "", fmt.Errorf("baseline catalog returned an invalid localhost endpoint %q", address)
+	}
+
+	var response []byte
+
+	var lastErr error
+
+	err = wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		response, lastErr = r.Command(ctx, r.RepoRoot, filepath.Join(r.RepoRoot, "bin", "grpcurl"),
+			"-plaintext", "-connect-timeout", "2", "-max-time", "5",
+			"-d", `{"name":"marin3r"}`, address, "api.Registry/GetPackage")
+
+		return lastErr == nil, nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("waiting for baseline catalog registry API: %w", errors.Join(err, lastErr))
+	}
+
+	return packageStableHead(response)
 }
 
-func unpublishedVersions(data []byte) (map[string]bool, error) {
-	var ledger struct {
-		Schema   int `json:"schema"`
-		Releases []struct {
-			Version string `json:"version"`
-			Phase   string `json:"phase"`
-		} `json:"releases"`
+func packageStableHead(data []byte) (string, error) {
+	var pkg struct {
+		Name     string `json:"name"`
+		Channels []struct {
+			Name    string `json:"name"`
+			CSVName string `json:"csvName"`
+		} `json:"channels"`
 	}
 
-	if err := json.Unmarshal(data, &ledger); err != nil {
-		return nil, fmt.Errorf("decoding release ledger: %w", err)
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return "", fmt.Errorf("decoding baseline catalog package: %w", err)
 	}
 
-	if ledger.Schema != 2 {
-		return nil, fmt.Errorf("unsupported release ledger schema %d", ledger.Schema)
+	if pkg.Name != "marin3r" {
+		return "", fmt.Errorf("baseline catalog returned package %q instead of marin3r", pkg.Name)
 	}
 
-	excluded := make(map[string]bool)
-
-	for _, release := range ledger.Releases {
-		if release.Phase != "published" {
-			excluded["marin3r.v"+release.Version] = true
-		}
-	}
-
-	return excluded, nil
-}
-
-func stableCSV(objects []catalogObject, excluded map[string]bool) (string, error) {
 	var selected string
 
-	var highest *semver.Version
-
-	for _, object := range objects {
-		if object["schema"] != "olm.channel" || object["package"] != "marin3r" || object["name"] != "stable" {
+	for _, channel := range pkg.Channels {
+		if channel.Name != "stable" {
 			continue
 		}
 
-		entries, ok := object["entries"].([]any)
-		if !ok {
-			return "", errors.New("stable channel has no entries")
+		if selected != "" {
+			return "", errors.New("baseline catalog returned duplicate stable channels")
 		}
 
-		for _, entry := range entries {
-			fields, ok := entry.(map[string]any)
-			if !ok {
-				return "", errors.New("invalid stable channel entry")
-			}
-
-			name, _ := fields["name"].(string)
-			version, err := semver.StrictNewVersion(strings.TrimPrefix(name, "marin3r.v"))
-
-			if err != nil || !strings.HasPrefix(name, "marin3r.v") {
-				return "", fmt.Errorf("invalid stable CSV identity %q", name)
-			}
-
-			if version.Prerelease() != "" {
-				return "", fmt.Errorf("stable channel contains prerelease %q", name)
-			}
-
-			if !excluded[name] && (highest == nil || version.GreaterThan(highest)) {
-				selected, highest = name, version
-			}
+		if channel.CSVName == "" {
+			return "", errors.New("baseline catalog stable channel has no head")
 		}
+
+		selected = channel.CSVName
 	}
 
-	if highest == nil {
-		return "", errors.New("catalog contains no published marin3r stable entries")
+	if selected == "" {
+		return "", errors.New("baseline catalog package has no stable channel")
 	}
 
 	return selected, nil
@@ -247,6 +191,10 @@ func baselineIdentity(objects []catalogObject, csv, runID string) (*Baseline, er
 	version, err := semver.StrictNewVersion(strings.TrimPrefix(csv, "marin3r.v"))
 	if err != nil {
 		return nil, fmt.Errorf("parsing baseline version: %w", err)
+	}
+
+	if !strings.HasPrefix(csv, "marin3r.v") || version.Prerelease() != "" {
+		return nil, fmt.Errorf("invalid stable baseline CSV %q", csv)
 	}
 
 	candidate := fmt.Sprintf("%d.%d.%d-alpha.e2e-%s", version.Major(), version.Minor(), version.Patch()+1, runID)

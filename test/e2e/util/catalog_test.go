@@ -7,81 +7,55 @@ import (
 	"testing"
 )
 
-func TestStableCSV(t *testing.T) {
+func TestPackageStableHead(t *testing.T) {
 	tests := []struct {
 		name     string
-		entries  string
-		excluded map[string]bool
+		response string
 		want     string
 		wantErr  bool
 	}{
 		{
-			name:    "semantic ordering ignores input order and skip-only historical nodes",
-			entries: `[{"name":"marin3r.v0.13.6","replaces":"marin3r.v0.13.5"},{"name":"marin3r.v0.9.9"},{"name":"marin3r.v0.12.0"},{"name":"marin3r.v0.13.5","skips":["marin3r.v0.12.0"]}]`,
-			want:    "marin3r.v0.13.6",
-		},
-		{
-			name:    "numeric ordering rather than lexical ordering",
-			entries: `[{"name":"marin3r.v0.10.0"},{"name":"marin3r.v0.9.9"}]`,
-			want:    "marin3r.v0.10.0",
-		},
-		{
-			name:     "unfinished publication is not a baseline",
-			entries:  `[{"name":"marin3r.v0.13.7"},{"name":"marin3r.v0.13.6"}]`,
-			excluded: map[string]bool{"marin3r.v0.13.7": true},
+			name:     "stable head rather than highest version or default channel",
+			response: `{"name":"marin3r","defaultChannelName":"fast","channels":[{"name":"fast","csvName":"marin3r.v0.99.0"},{"name":"stable","csvName":"marin3r.v0.13.6"}]}`,
 			want:     "marin3r.v0.13.6",
 		},
 		{
-			name:    "stable channel prerelease is an error",
-			entries: `[{"name":"marin3r.v0.14.0-alpha.1"}]`,
-			wantErr: true,
+			name:     "stable first and unrelated channel without head",
+			response: `{"name":"marin3r","channels":[{"name":"stable","csvName":"marin3r.v0.13.6"},{"name":"preview"}]}`,
+			want:     "marin3r.v0.13.6",
 		},
 		{
-			name:    "malformed version is an error",
-			entries: `[{"name":"marin3r.v0.13"}]`,
-			wantErr: true,
-		},
-		{
-			name:     "empty published stable set is an error",
-			entries:  `[{"name":"marin3r.v0.13.7"}]`,
-			excluded: map[string]bool{"marin3r.v0.13.7": true},
+			name:     "stable missing",
+			response: `{"name":"marin3r","channels":[{"name":"fast","csvName":"marin3r.v0.13.6"}]}`,
 			wantErr:  true,
 		},
+		{
+			name:     "stable head missing",
+			response: `{"name":"marin3r","channels":[{"name":"stable"}]}`,
+			wantErr:  true,
+		},
+		{
+			name:     "duplicate stable channels",
+			response: `{"name":"marin3r","channels":[{"name":"stable","csvName":"marin3r.v0.13.6"},{"name":"stable","csvName":"marin3r.v0.13.7"}]}`,
+			wantErr:  true,
+		},
+		{
+			name:     "wrong package",
+			response: `{"name":"other","channels":[{"name":"stable","csvName":"marin3r.v0.13.6"}]}`,
+			wantErr:  true,
+		},
+		{name: "missing package", response: `{}`, wantErr: true},
+		{name: "invalid JSON", response: `{"name":`, wantErr: true},
+		{name: "multiple responses", response: `{"name":"marin3r"}{"name":"marin3r"}`, wantErr: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			objects, err := decodeCatalog([]byte(`{"schema":"olm.channel","package":"marin3r","name":"stable","entries":` + tt.entries + `}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			got, err := stableCSV(objects, tt.excluded)
+			got, err := packageStableHead([]byte(tt.response))
 			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Fatalf("stableCSV() = %q, %v; want %q, error=%t", got, err, tt.want, tt.wantErr)
-			}
-
-			entries := objects[0]["entries"].([]any)
-			slices.Reverse(entries)
-
-			reordered, reorderErr := stableCSV(objects, tt.excluded)
-			if (reorderErr != nil) != tt.wantErr || reordered != got {
-				t.Fatalf("reordered stableCSV() = %q, %v; want %q, error=%t", reordered, reorderErr, got, tt.wantErr)
+				t.Fatalf("packageStableHead() = %q, %v; want %q, error=%t", got, err, tt.want, tt.wantErr)
 			}
 		})
-	}
-}
-
-func TestUnpublishedVersions(t *testing.T) {
-	data := []byte(`{"schema":2,"releases":[{"version":"0.13.7","phase":"catalog-ready"},{"version":"0.13.6","phase":"published"},{"version":"0.13.5","phase":"abandoned"}]}`)
-
-	excluded, err := unpublishedVersions(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if !excluded["marin3r.v0.13.7"] || !excluded["marin3r.v0.13.5"] || excluded["marin3r.v0.13.6"] || excluded["marin3r.v0.12.3"] {
-		t.Fatalf("incorrect published/unfinished/legacy classification: %v", excluded)
 	}
 }
 
@@ -114,6 +88,31 @@ func TestBaselineIdentity(t *testing.T) {
 	objects = append(objects, catalogObject{"schema": "olm.bundle", "name": "marin3r.v" + baseline.CandidateVersion})
 	if _, err := baselineIdentity(objects, "marin3r.v0.13.6", "run-1"); err == nil {
 		t.Fatal("accepted a candidate version already present in the frozen catalog")
+	}
+}
+
+func TestBaselineIdentityRejectsInvalidRelease(t *testing.T) {
+	bundle := "quay.io/3scale-sre/marin3r-bundle@sha256:" + strings.Repeat("a", 64)
+	tests := []struct {
+		name  string
+		csv   string
+		image string
+	}{
+		{name: "prerelease", csv: "marin3r.v0.14.0-alpha.1", image: bundle},
+		{name: "malformed version", csv: "marin3r.v0.13", image: bundle},
+		{name: "missing CSV prefix", csv: "0.13.6", image: bundle},
+		{name: "other CSV prefix", csv: "other.v0.13.6", image: bundle},
+		{name: "mutable bundle", csv: "marin3r.v0.13.6", image: "quay.io/3scale-sre/marin3r-bundle:v0.13.6"},
+		{name: "missing bundle", csv: "marin3r.v0.13.6"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			objects := []catalogObject{{"schema": "olm.bundle", "name": tt.csv, "image": tt.image}}
+			if _, err := baselineIdentity(objects, tt.csv, "run-1"); err == nil {
+				t.Fatal("accepted invalid stable baseline provenance")
+			}
+		})
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -23,13 +24,29 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// ExactCSVSucceeded observes one named CSV; callers retain their installation
+// or scenario timeout and any Subscription/InstallPlan identity assertions.
+func ExactCSVSucceeded(ctx context.Context, c client.Client, namespace, name string) (*unstructured.Unstructured, error) {
+	csv, err := GetOLMObject(ctx, c, ClusterServiceVersionGVK, name, namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	if phase := CSVPhase(csv); phase != "Succeeded" {
+		return nil, fmt.Errorf("CSV %s phase is %q", name, phase)
+	}
+
+	return csv, nil
+}
+
 // WaitForDeployment requires a completed rollout and ready Pods belonging to
 // the Deployment, not just a changed desired image or an old ready replica.
 // A nonempty image identifies the container that must be running that image.
+// The caller supplies the rollout deadline.
 func WaitForDeployment(ctx context.Context, c client.Client, namespace, name, image string) error {
 	var lastErr error
 
-	err := wait.PollUntilContextTimeout(ctx, time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		lastErr = DeploymentReady(ctx, c, namespace, name, image)
 
 		return lastErr == nil, nil
@@ -117,8 +134,8 @@ func DeploymentReady(ctx context.Context, c client.Client, namespace, name, imag
 			return fmt.Errorf("pod %s is still terminating", pod.Name)
 		}
 
-		if pod.Status.Phase != corev1.PodRunning || !podReady(pod) {
-			return fmt.Errorf("pod %s is not ready", pod.Name)
+		if err := runningPod(pod); err != nil {
+			return err
 		}
 
 		if image != "" && !containerRunningImage(pod, imageContainer, image) {
@@ -130,6 +147,30 @@ func DeploymentReady(ctx context.Context, c client.Client, namespace, name, imag
 
 	if ready != desired {
 		return fmt.Errorf("found %d ready deployment pods, want %d", ready, desired)
+	}
+
+	return nil
+}
+
+func runningPod(pod *corev1.Pod) error {
+	if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning || !podReady(pod) {
+		return fmt.Errorf("pod %s is not running and ready", pod.Name)
+	}
+
+	for _, container := range pod.Spec.Containers {
+		running := false
+
+		for _, status := range pod.Status.ContainerStatuses {
+			if status.Name == container.Name {
+				running = status.Ready && status.State.Running != nil && status.ImageID != ""
+
+				break
+			}
+		}
+
+		if !running {
+			return fmt.Errorf("pod %s container %s is not running and ready", pod.Name, container.Name)
+		}
 	}
 
 	return nil

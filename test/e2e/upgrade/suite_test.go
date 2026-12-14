@@ -19,6 +19,7 @@ var (
 	cfg       *rest.Config
 	k8sClient client.Client
 	run       *testutil.Run
+	cleanup   testutil.FixtureCleanup
 )
 
 func TestUpgrade(t *testing.T) {
@@ -41,15 +42,8 @@ var _ = BeforeSuite(func() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
-	Expect(run.CreateNamespaces(ctx, k8sClient)).To(Succeed())
-	run.Baseline, err = run.ResolveBaseline(ctx)
-	Expect(err).NotTo(HaveOccurred())
-	run.Candidate, err = run.BuildCandidate(ctx, run.Baseline.CandidateVersion, true)
-	Expect(err).NotTo(HaveOccurred())
+	Expect(run.Setup(ctx, k8sClient)).To(Succeed())
 	Expect(os.Setenv("MARIN3R_E2E_OPERATOR_IMAGE", run.Candidate.Image)).To(Succeed())
-	run.UpgradeCatalog = run.Registry + "/marin3r-" + run.ID + "-upgrade-catalog:v" + run.Candidate.Version
-	Expect(run.BuildCatalog(ctx, run.UpgradeCatalog, run.Baseline, run.Candidate)).To(Succeed())
-	Expect(run.WriteJSON("run.json", run)).To(Succeed())
 	Expect(run.WorkloadNamespaces).To(HaveLen(1))
 	workloadNamespace = run.WorkloadNamespaces[0]
 })
@@ -62,6 +56,12 @@ var _ = AfterEach(func() {
 
 var _ = AfterSuite(func() {
 	collectDiagnostics()
+	if run == nil || k8sClient == nil || workloadNamespace == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	Expect(cleanup.Cleanup(ctx, k8sClient, workloadNamespace)).To(Succeed())
 })
 
 func collectDiagnostics() {
