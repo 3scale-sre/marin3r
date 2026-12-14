@@ -388,3 +388,8 @@ The infrastructure trap runs even when setup fails. Ownership markers and
 verified container IDs prevent failed or colliding invocations from deleting
 another run's cluster or registry. Cleanup errors remain visible without
 hiding the original test failure, and fail an otherwise successful run.
+
+The per-cluster lifecycle lock belongs only to the controlling shell. Its
+worker closes the lock descriptor before invoking kind or the container
+runtime, so detached Podman helpers cannot retain the lock and deadlock
+subsequent teardown after successful tests.
