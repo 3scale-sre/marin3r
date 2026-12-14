@@ -75,6 +75,11 @@ mkdir -p "$lock_dir"
 exec {cluster_lock}>"$lock_dir/$cluster_name.lock"
 flock "$cluster_lock"
 
+# Only the controlling shell owns the lock. Detached runtime helpers must not
+# retain it after this invocation returns and block the subsequent teardown.
+(
+exec {cluster_lock}>&-
+
 if [[ "$action" == "delete" ]]; then
 	status=0
 	if [[ -f "$ownership_dir/cluster-name" ]]; then
@@ -219,3 +224,4 @@ else
 	kubectl --kubeconfig "$kubeconfig" -n cert-manager wait \
 		--timeout=300s --for=condition=Available deployments --all
 fi
+)
