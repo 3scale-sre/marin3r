@@ -19,9 +19,9 @@ permissions:
 
 jobs:
   release:
-    uses: 3scale-sre/release-workflows/.github/workflows/operator-release.yaml@934df50c1b8507561db302c24f0b68b61442e7cd
+    uses: 3scale-sre/release-workflows/.github/workflows/operator-release.yaml@e8b12fc6703507194738e01dec12086b37845e76
     with:
-      implementation_ref: 934df50c1b8507561db302c24f0b68b61442e7cd
+      implementation_ref: e8b12fc6703507194738e01dec12086b37845e76
       package: marin3r
       mode: stable-minor
       version_override: ${{ inputs.version_override }}
