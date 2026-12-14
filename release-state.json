@@ -159,10 +159,11 @@
       "channel": "alpha",
       "source": "f0bd6474800305536b2072e04a340138d5a5e2a9",
       "request": "49338426586",
-      "phase": "reserved",
+      "phase": "abandoned",
       "digests": {},
       "catalog_base": "83153e3326f5f52af2fcf6d05de895a38e62d0c6",
-      "worktree": "985a3c77eac45ab4906ca7be3c54dda6ab6caba5"
+      "worktree": "985a3c77eac45ab4906ca7be3c54dda6ab6caba5",
+      "abandon_reason": "Superseded before artifact publication by main@36b176d52ee2538b913df8c916e7dd63bdd99b80"
     }
   ],
   "baseline": "0.13.6-alpha.4"
