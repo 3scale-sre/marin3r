@@ -185,7 +185,7 @@
       "channel": "stable",
       "source": "36b176d52ee2538b913df8c916e7dd63bdd99b80",
       "request": "49648716465",
-      "phase": "catalog",
+      "phase": "published",
       "digests": {
         "operator": "sha256:5277551a6684ae44f460d8394bf93f0fead3c28e42dfb8832b062da13f60d6c9",
         "bundle": "sha256:0c96f4b6df10ae9076fe4a04f23b17d4875ca463dc74e2c0c05d27f1464447ca",
