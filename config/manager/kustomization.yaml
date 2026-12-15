@@ -1,9 +1,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 images:
-- name: controller
+- digest: sha256:5277551a6684ae44f460d8394bf93f0fead3c28e42dfb8832b062da13f60d6c9
+  name: controller
   newName: quay.io/3scale-sre/marin3r
-  newTag: v0.14.0
 resources:
 - manager.yaml
 
