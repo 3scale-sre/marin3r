@@ -200,12 +200,12 @@
       "channel": "alpha",
       "source": "5e294b3f46da30cb60eb049e7d9cfe4f8ac8225e",
       "request": "49663236821",
-      "phase": "operator",
+      "phase": "bundle-prepared",
       "digests": {
         "operator": "sha256:5682f7d2b45f77c9b2225ad8591e18ceff12994d90d1ba04d92a72b5f813ffaf"
       },
       "catalog_base": "499b18be51d50394d16c8bcaf1afba760d09ffd4",
-      "worktree": "551d9a9f7165eda27cd611716a2573d857d646ca"
+      "worktree": "9511c8eec9aacf57c4c440911d4c16e0ff4ee806"
     }
   ],
   "baseline": "0.13.6-alpha.4"
