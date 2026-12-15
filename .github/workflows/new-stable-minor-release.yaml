@@ -19,9 +19,9 @@ permissions:
 
 jobs:
   release:
-    uses: 3scale-sre/release-workflows/.github/workflows/operator-release.yaml@e8b12fc6703507194738e01dec12086b37845e76
+    uses: 3scale-sre/release-workflows/.github/workflows/operator-release.yaml@ff08d873eef68de5a53b9d84483d0a5034fff7fe
     with:
-      implementation_ref: e8b12fc6703507194738e01dec12086b37845e76
+      implementation_ref: ff08d873eef68de5a53b9d84483d0a5034fff7fe
       package: marin3r
       mode: stable-minor
       version_override: ${{ inputs.version_override }}
@@ -30,3 +30,5 @@ jobs:
       BUMP_TOKEN: ${{ secrets.BUMP_TOKEN }}
       REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
       REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+      REGISTRY_REDHAT_USER: ${{ secrets.REGISTRY_REDHAT_USER }}
+      REGISTRY_REDHAT_PASSWORD: ${{ secrets.REGISTRY_REDHAT_PASSWORD }}

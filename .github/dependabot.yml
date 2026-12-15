@@ -14,6 +14,16 @@
 # an ignored library still gets its own PR.
 version: 2
 
+# catalog.Dockerfile serves the OLM catalog and Dockerfile builds the manager; both
+# pull registry.redhat.io, which needs a credential even for reads. The pair below is a
+# registry service account published only to the operator repositories.
+registries:
+  redhat:
+    type: docker-registry
+    url: https://registry.redhat.io
+    username: ${{secrets.REGISTRY_REDHAT_USER}}
+    password: ${{secrets.REGISTRY_REDHAT_PASSWORD}}
+
 updates:
   - package-ecosystem: gomod
     directories:
@@ -51,12 +61,14 @@ updates:
 
   - package-ecosystem: docker
     directory: "/"
+    registries: ["redhat"]
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 1
-    # A minor tag is a runtime or distro jump (golang:1.26 -> 1.27, alpine:3.23 ->
-    # 3.24), which is a deliberate change, not a bump. Patches flow.
+    # A minor tag is a runtime or distro jump (golang:1.26 -> 1.27, a registry stream or
+    # a Red Hat z-stream) and a deliberate change, not a bump. Patches and same-tag
+    # digest refreshes flow.
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
