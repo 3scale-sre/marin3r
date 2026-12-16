@@ -173,7 +173,7 @@ metadata:
     categories: Networking
     certified: "false"
     containerImage: quay.io/3scale-sre/marin3r
-    createdAt: "2026-12-15T22:43:12Z"
+    createdAt: "2026-12-16T08:12:26Z"
     description: Lighweight, CRD based Envoy control plane for Kubernetes
     operators.operatorframework.io/builder: operator-sdk-v1.42.3
     operators.operatorframework.io/internal-objects: '["envoyconfigrevisions.marin3r.3scale.net","discoveryservicecertificates.operator.marin3r.3scale.net"]'
@@ -184,7 +184,7 @@ metadata:
     operatorframework.io/arch.amd64: supported
     operatorframework.io/arch.arm64: supported
     operatorframework.io/os.linux: supported
-  name: marin3r.v0.14.1-alpha.1
+  name: marin3r.v0.14.1-alpha.2
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -1056,7 +1056,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.annotations['olm.targetNamespaces']
-                image: quay.io/3scale-sre/marin3r@sha256:5682f7d2b45f77c9b2225ad8591e18ceff12994d90d1ba04d92a72b5f813ffaf
+                image: quay.io/3scale-sre/marin3r:v0.14.1-alpha.2
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -1134,7 +1134,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.annotations['olm.targetNamespaces']
-                image: quay.io/3scale-sre/marin3r@sha256:5682f7d2b45f77c9b2225ad8591e18ceff12994d90d1ba04d92a72b5f813ffaf
+                image: quay.io/3scale-sre/marin3r:v0.14.1-alpha.2
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -1387,7 +1387,7 @@ spec:
   maturity: alpha
   provider:
     name: Red Hat
-  version: 0.14.1-alpha.1
+  version: 0.14.1-alpha.2
   webhookdefinitions:
   - admissionReviewVersions:
     - v1
