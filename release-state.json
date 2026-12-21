@@ -245,13 +245,15 @@
       "channel": "stable",
       "source": "3f13ad13285f01069cc18a96805d5a52ee863a4f",
       "request": "50769855710",
-      "phase": "catalog-ready",
+      "phase": "catalog",
       "digests": {
         "operator": "sha256:df4a567d660d3d853b849e7e6ea3bb1ba4747c3787a7a4129799a255b06f346a",
-        "bundle": "sha256:879cab53065f1a294b516f5527e8d4bd2cb20698ad2d5ae98682cc9b4e7061c4"
+        "bundle": "sha256:879cab53065f1a294b516f5527e8d4bd2cb20698ad2d5ae98682cc9b4e7061c4",
+        "catalog": "sha256:c7da1f2e5b6b1af3edc98b6b4f21a360c57360316338f0caf2c34edb7925ef33"
       },
       "catalog_base": "3bdb20417348d1b4a5786354bb23962a1d6696a5",
-      "worktree": "fac42db12073553a120bfbf72246ea03519e1e98"
+      "worktree": "fac42db12073553a120bfbf72246ea03519e1e98",
+      "snapshot": "fac42db12073553a120bfbf72246ea03519e1e98"
     }
   ],
   "baseline": "0.13.6-alpha.4"
