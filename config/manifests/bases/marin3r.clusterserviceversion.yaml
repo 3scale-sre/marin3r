@@ -125,8 +125,9 @@ spec:
         displayName: Is CA
         path: isCA
       - description: |-
-          SecretRef is a reference to the secret that will hold the certificate
-          and the private key.
+          SecretRef references the Secret that holds the certificate and private key.
+          Its namespace must be empty or match this DiscoveryServiceCertificate's namespace.
+          Empty means the current namespace; cross-namespace references are rejected.
         displayName: Secret Ref
         path: secretRef
       - description: |-
@@ -675,6 +676,19 @@ spec:
       - description: Version is a hash of the EnvoyResources field
         displayName: Version
         path: revisions[0].version
+      - description: |-
+          SelectedRevision identifies the exact revision authorized for publication.
+          Its name and UID must both match; revision status is observational only.
+        displayName: Selected Revision
+        path: selectedRevision
+      - description: |-
+          Ref is a reference to the EnvoyConfigRevision object that
+          holds the configuration matching the Version field.
+        displayName: Ref
+        path: selectedRevision.ref
+      - description: Version is a hash of the EnvoyResources field
+        displayName: Version
+        path: selectedRevision.version
       version: v1alpha1
     - description: |-
         EnvoyDeployment is a resource to deploy and manage a Kubernetes Deployment
