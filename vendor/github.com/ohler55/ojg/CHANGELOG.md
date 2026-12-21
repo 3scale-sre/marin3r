@@ -4,6 +4,91 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 The structure and content of this file follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.28.10] - 2026-11-24
+### Added
+- JSONPath bracket lists accept slices, wildcards, and filters as members.
+### Fixed
+- JSONPath rejects a number with no digits after the decimal point or exponent.
+- JSONPath filters reject a number with a leading zero.
+- JSONPath rejects the wrong number of arguments to a filter function.
+- JSONPath quoted strings reject an unescaped control character.
+- JSONPath quoted strings reject an unpaired surrogate escape.
+- JSONPath rejects an array index outside the I-JSON range.
+- JSONPath count() rejects a non-query argument.
+- JSONPath length(), match(), and search() reject a non-singular query argument.
+- JSONPath rejects length() or count() as a test and match() or search() in a comparison.
+- JSONPath filters reject a literal used as a test.
+- jp.NewFilter applies the same filter test checks as the parser.
+- jp.NewFilter rejects text left after the equation.
+- JSONPath parses a script that follows an earlier `)]` in the path.
+- JSONPath returns an error instead of panicking when a path ends early.
+- JSONPath rejects overflowing float literals.
+- oj rejects a truncated null, true, or false.
+- sen quotes a string that would be read back as something else.
+- oj and sen reject a number with a decimal point and no fraction digits.
+- gen rounds a float with an exponent the same as strconv.ParseFloat.
+- JSONPath match() and search() keep an operation in the second argument.
+- oj and sen reject an object that closes right after a colon.
+- oj rejects a truncated document with an unclosed container.
+- oj and sen write a named number or bool field of a struct passed by value.
+- oj, sen, and alt handle an embedded non-struct type and a nil embedded pointer.
+- oj, sen, and alt drop a field hidden by a less nested field with the same key.
+- oj, sen, and alt keep unexported embedded struct fields and non-ASCII field names.
+- oj, sen, and alt nest an embedded struct that has a json tag name.
+- JSONPath writes both dots of a descent before a bracket fragment.
+- jp.Remove and jp.RemoveOne count a negative union index from the end.
+- JSONPath count() evaluates a `$` query argument against the root.
+- JSONPath runs a descent for every value matched before it.
+- jp.MatchHandler reports every match of a filter.
+- jp.Locate honors max when a slice is the last fragment.
+- jp.Del and jp.DelOne are a no-op for out-of-range array indices.
+- JSONPath parses the `[..]` descent emitted by BracketString.
+- sen quotes a lone sign written as a string.
+
+## [1.28.9] - 2026-10-27
+### Added
+- Added option to ojg.Options to specify how unsigned integers over
+  math.MaxInt64 are represented when converting to simplified data.
+### Fixed
+- Assured consistency when simplifying unsigned integers.
+- jp parse of a `||` that directly follows a dot-notation name is now correct.
+- jp parsing of `&&!` and `||!` is now correct.
+
+## [1.28.8] - 2026-10-24
+### Fixed
+- Large unsigned integers are no longer printed with a minus sign in oj, pretty, and alt.String.
+- alt.String keeps every digit of a gen.Float.
+- jp.First normalizes a reflected slice.
+- asm substr rejects calls with too few arguments.
+- JSONPath renders the minimum array index correctly.
+- JSONPath rejects an array index that does not fit an int.
+- oj and sen read integers of 20 or more digits as numbers.
+- gen, oj, and sen accept an exponent right after the integer digits.
+- gen keeps the minus sign of a negative exponent on a big number.
+- gen reads -9223372036854775808 as an int64.
+- sen quotes strings that start with a sign or contain a backtick.
+- JSONPath match() and search() no longer match a carriage return with a dot.
+- JSONPath accepts blank space between segments and inside slices.
+- JSONPath match() and search() accept an empty pattern.
+- JSONPath match() matches the whole string when the pattern has alternation.
+- JSONPath accepts a tab, line feed, or carriage return as blank space.
+- oj, gen, and sen decode escaped UTF-16 surrogate pairs in strings.
+- JSONPath quoted strings accept `\/` and escaped surrogate pairs.
+- JSONPath filters accept a negative number right after an operator.
+- JSONPath filter `<=` and `>=` are satisfied by equal operands.
+- JSONPath length() counts characters, not bytes.
+- jp.Has checks every reflected wildcard child.
+- JSONPath filter `!` binds more tightly than `&&` and `||`.
+- jp.Has traverses typed maps.
+- JSONPath filters treat a parenthesized `@.x` as an existence check.
+- jp.Has respects reflected slice bounds.
+- JSONPath rejects empty reverse slice bounds.
+- JSONPath `in` filter operator uses value equality.
+- JSONPath filter `==` and `!=` compare arrays and objects by value.
+- JSONPath filter `&&` binds more tightly than `||`.
+- JSONPath escapes string members when rendering unions.
+- gen uses ParseFloat for exponents past 22.
+
 ## [1.28.7] - 2026-09-28
 ### Fixed
 - Fixed handling of NaN and Inf writing.

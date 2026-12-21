@@ -257,6 +257,12 @@ type Options struct {
 	// FloatFormat is the fmt.Printf formatting verb and options. The default
 	// is "%g".
 	FloatFormat string
+
+	// LargeUintAsString if true uint and uint64 values over math.MaxInt64
+	// will be converted to a string when converting to simplified data. The
+	// default, false, converts unsigned values greater than math.MaxInt64 to
+	// a float64.
+	LargeUintAsString bool
 }
 
 // AppendTime appends a time string to the buffer.
@@ -264,7 +270,7 @@ func (o *Options) AppendTime(buf []byte, t time.Time, sen bool) []byte {
 	if o.TimeMap {
 		buf = append(buf, '{')
 		if sen {
-			buf = AppendSENString(buf, o.CreateKey, o.HTMLUnsafe)
+			buf = AppendSENKey(buf, o.CreateKey, o.HTMLUnsafe)
 		} else {
 			buf = AppendJSONString(buf, o.CreateKey, o.HTMLUnsafe)
 		}
@@ -285,7 +291,7 @@ func (o *Options) AppendTime(buf []byte, t time.Time, sen bool) []byte {
 	} else if 0 < len(o.TimeWrap) {
 		buf = append(buf, '{')
 		if sen {
-			buf = AppendSENString(buf, o.TimeWrap, o.HTMLUnsafe)
+			buf = AppendSENKey(buf, o.TimeWrap, o.HTMLUnsafe)
 		} else {
 			buf = AppendJSONString(buf, o.TimeWrap, o.HTMLUnsafe)
 		}

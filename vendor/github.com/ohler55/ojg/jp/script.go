@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ohler55/ojg"
 	"github.com/ohler55/ojg/gen"
@@ -25,7 +27,7 @@ var (
 	gt     = &op{prec: 3, code: '>', name: ">", cnt: 2}
 	lte    = &op{prec: 3, code: 'l', name: "<=", cnt: 2}
 	gte    = &op{prec: 3, code: 'g', name: ">=", cnt: 2}
-	or     = &op{prec: 4, code: '|', name: "||", cnt: 2}
+	or     = &op{prec: 5, code: '|', name: "||", cnt: 2}
 	and    = &op{prec: 4, code: '&', name: "&&", cnt: 2}
 	not    = &op{prec: 0, code: '!', name: "!", cnt: 1}
 	add    = &op{prec: 2, code: '+', name: "+", cnt: 2}
@@ -269,7 +271,11 @@ func (s *Script) evalWithRoot(stack, data, root any) (any, Expr) {
 				if o, ok := sstack[i-1].(*op); ok && o.getLeft {
 					var x Expr
 					if x, ok = ev.(Expr); ok {
-						ev = x.Get(v)
+						if _, ok = x[0].(Root); ok {
+							ev = x.Get(root)
+						} else {
+							ev = x.Get(v)
+						}
 					} else {
 						ev = nil
 					}
@@ -479,6 +485,91 @@ func expandStack(stack []any, mi int) []any {
 	return nstack
 }
 
+// scriptEqual compares two filter operands. Numbers compare by value across
+// int64 and float64, and arrays and objects compare element by element as
+// RFC 9535 section 2.3.5.2.2 requires. Values of other types that Go cannot
+// compare with == (slices or maps of other types) fall back to
+// reflect.DeepEqual instead of panicking.
+func scriptEqual(left, right any) bool {
+	switch tl := left.(type) {
+	case int64:
+		switch tr := right.(type) {
+		case int64:
+			return tl == tr
+		case float64:
+			return float64(tl) == tr
+		}
+		return false
+	case float64:
+		switch tr := right.(type) {
+		case float64:
+			return tl == tr
+		case int64:
+			return tl == float64(tr)
+		}
+		return false
+	case []any:
+		tr, ok := right.([]any)
+		if !ok || len(tl) != len(tr) {
+			return false
+		}
+		for i, v := range tl {
+			if !scriptEqual(v, tr[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		tr, ok := right.(map[string]any)
+		if !ok || len(tl) != len(tr) {
+			return false
+		}
+		for k, v := range tl {
+			if rv, has := tr[k]; !has || !scriptEqual(v, rv) {
+				return false
+			}
+		}
+		return true
+	}
+	if left != nil && !reflect.TypeOf(left).Comparable() ||
+		right != nil && !reflect.TypeOf(right).Comparable() {
+		return reflect.DeepEqual(left, right)
+	}
+	return left == right
+}
+
+// dotNotCR returns pattern with every dot outside a bracket class changed to
+// [^\n\r]. RFC 9485 sections 5.3 and 5.4 map an I-Regexp dot that way for Go,
+// where a dot leaves out only a line feed. Only a value with a carriage return
+// can tell the two apart, so any other value keeps the pattern as written, as
+// does a pattern holding a form that the scan below does not follow.
+func dotNotCR(pattern, value string) string {
+	if strings.IndexByte(value, '\r') < 0 {
+		return pattern
+	}
+	for _, form := range []string{"(?", `\Q`, "[:", "[]", "[^]"} {
+		if strings.Contains(pattern, form) {
+			return pattern
+		}
+	}
+	buf := make([]byte, 0, len(pattern)+16)
+	class := false
+	for i := 0; i < len(pattern); i++ {
+		switch c := pattern[i]; {
+		case c == '.' && !class:
+			buf = append(buf, `[^\n\r]`...)
+			continue
+		case c == '\\' && i+1 < len(pattern):
+			buf = append(buf, c)
+			i++
+		case c == '[' || c == ']':
+			class = c == '['
+		}
+		buf = append(buf, pattern[i])
+	}
+	return string(buf)
+}
+
 func evalStack(sstack []any) []any {
 	for i := len(sstack) - 1; 0 <= i; i-- {
 		o, _ := sstack[i].(*op)
@@ -509,36 +600,14 @@ func evalStack(sstack []any) []any {
 		switch o.code {
 		case group.code:
 			sstack[i] = left
+			if gleft {
+				// Keep the got so (@.x) stays an existence check, as @.x is.
+				sstack[i] = &got{value: left}
+			}
 		case eq.code:
-			if left == right {
-				sstack[i] = true
-			} else {
-				sstack[i] = false
-				switch tl := left.(type) {
-				case int64:
-					if tr, ok := right.(float64); ok {
-						sstack[i] = ok && float64(tl) == tr
-					}
-				case float64:
-					tr, ok := right.(int64)
-					sstack[i] = ok && tl == float64(tr)
-				}
-			}
+			sstack[i] = scriptEqual(left, right)
 		case neq.code:
-			if left == right {
-				sstack[i] = false
-			} else {
-				sstack[i] = true
-				switch tl := left.(type) {
-				case int64:
-					if tr, ok := right.(float64); ok {
-						sstack[i] = ok && float64(tl) != tr
-					}
-				case float64:
-					tr, ok := right.(int64)
-					sstack[i] = ok && tl != float64(tr)
-				}
-			}
+			sstack[i] = !scriptEqual(left, right)
 		case lt.code:
 			sstack[i] = false
 			switch tl := left.(type) {
@@ -582,7 +651,8 @@ func evalStack(sstack []any) []any {
 				sstack[i] = ok && tl > tr
 			}
 		case lte.code:
-			sstack[i] = false
+			// Equal operands of any type satisfy <=; numbers and strings can also be less.
+			sstack[i] = scriptEqual(left, right)
 			switch tl := left.(type) {
 			case int64:
 				switch tr := right.(type) {
@@ -603,7 +673,8 @@ func evalStack(sstack []any) []any {
 				sstack[i] = ok && tl <= tr
 			}
 		case gte.code:
-			sstack[i] = false
+			// Equal operands of any type satisfy >=; numbers and strings can also be greater.
+			sstack[i] = scriptEqual(left, right)
 			switch tl := left.(type) {
 			case int64:
 				switch tr := right.(type) {
@@ -739,7 +810,7 @@ func evalStack(sstack []any) []any {
 			sstack[i] = false
 			if list, ok := right.([]any); ok {
 				for _, ev := range list {
-					if left == ev {
+					if scriptEqual(left, ev) {
 						sstack[i] = true
 						break
 					}
@@ -780,7 +851,7 @@ func evalStack(sstack []any) []any {
 			sstack[i] = Nothing
 			switch tl := left.(type) {
 			case string:
-				sstack[i] = int64(len(tl))
+				sstack[i] = int64(utf8.RuneCountInString(tl))
 			case []any:
 				sstack[i] = int64(len(tl))
 			case map[string]any:
@@ -794,23 +865,22 @@ func evalStack(sstack []any) []any {
 		case match.code:
 			sstack[i] = Nothing
 			if ls, ok := left.(string); ok {
-				if rs, _ := right.(string); 0 < len(rs) {
-					if rs[0] != '^' {
-						rs = "^" + rs
-					}
-					if rs[len(rs)-1] != '$' {
-						rs += "$"
-					}
-					if rx, err := regexp.Compile(rs); err == nil {
-						sstack[i] = rx.MatchString(ls)
+				if rs, ok := right.(string); ok {
+					rs = dotNotCR(rs, ls)
+					// Parse the pattern alone first, since a pattern such as
+					// "a)(b" is only valid once wrapped in the group.
+					if _, err := syntax.Parse(rs, syntax.Perl); err == nil {
+						if rx, err := regexp.Compile("^(?:" + rs + ")$"); err == nil {
+							sstack[i] = rx.MatchString(ls)
+						}
 					}
 				}
 			}
 		case search.code:
 			sstack[i] = Nothing
 			if ls, ok := left.(string); ok {
-				if rs, _ := right.(string); 0 < len(rs) {
-					if rx, err := regexp.Compile(rs); err == nil {
+				if rs, ok := right.(string); ok {
+					if rx, err := regexp.Compile(dotNotCR(rs, ls)); err == nil {
 						sstack[i] = rx.MatchString(ls)
 					}
 				}
