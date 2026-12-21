@@ -8,9 +8,9 @@ configurations:
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 images:
-- name: controller
+- digest: sha256:34f9ac9a5f9c520cc22cd94a65d555cfb303462fe9ed5ba5755447cfb9b781e2
+  name: controller
   newName: quay.io/3scale-sre/marin3r
-  newTag: v0.14.2-alpha.1
 
 # [CUSTOM: pod mutating webhook config] This patch adds a label selector to the MutatingWebhookConfig
 patches:
