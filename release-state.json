@@ -275,8 +275,10 @@
       "channel": "alpha",
       "source": "d15b82c2ceb3f6632e0c2bb0365dad46f22db54a",
       "request": "50900430783",
-      "phase": "prepared",
-      "digests": {},
+      "phase": "operator",
+      "digests": {
+        "operator": "sha256:516c3a439c2749aea98986ce2c680d6878efd7b4d7ea1f4b1d71017d46e5927c"
+      },
       "catalog_base": "9a45ef66e29615311735a10c993819e2a3d95a33",
       "worktree": "c11ac66a4f3e7eb15775cb18400083d8315b1a19"
     }
