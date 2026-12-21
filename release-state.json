@@ -245,10 +245,10 @@
       "channel": "stable",
       "source": "3f13ad13285f01069cc18a96805d5a52ee863a4f",
       "request": "50769855710",
-      "phase": "reserved",
+      "phase": "prepared",
       "digests": {},
       "catalog_base": "3bdb20417348d1b4a5786354bb23962a1d6696a5",
-      "worktree": "0a80f10cfef47de55d3a41efa2420c31c0903d84"
+      "worktree": "25a3d15ca5c0cc67a556cbc57b01678f2622f0bd"
     }
   ],
   "baseline": "0.13.6-alpha.4"
