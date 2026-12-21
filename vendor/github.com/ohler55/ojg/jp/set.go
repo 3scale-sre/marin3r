@@ -73,7 +73,7 @@ func (x Expr) set(data, value any, fun string, one bool) error {
 		return fmt.Errorf("can not %s with an empty expression", fun)
 	}
 	switch x[len(x)-1].(type) {
-	case Root, At, Bracket, Descent, Slice, *Filter:
+	case Root, At, Bracket, Descent, Slice, *Filter, MixedUnion:
 		ta := strings.Split(fmt.Sprintf("%T", x[len(x)-1]), ".")
 		return fmt.Errorf("can not %s with an expression ending with a %s", fun, ta[len(ta)-1])
 	}
@@ -319,7 +319,7 @@ func (x Expr) set(data, value any, fun string, one bool) error {
 							}
 						}
 					}
-				} else {
+				} else if value != delFlag {
 					return fmt.Errorf("can not follow out of bounds array index at '%s'", x[:fi+1])
 				}
 			case Indexed:
@@ -359,7 +359,7 @@ func (x Expr) set(data, value any, fun string, one bool) error {
 							}
 						}
 					}
-				} else {
+				} else if value != delFlag {
 					return fmt.Errorf("can not follow out of bounds array index at '%s'", x[:fi+1])
 				}
 			case gen.Array:
@@ -385,7 +385,7 @@ func (x Expr) set(data, value any, fun string, one bool) error {
 							return fmt.Errorf("can not follow a %T at '%s'", v, x[:fi+1])
 						}
 					}
-				} else {
+				} else if value != delFlag {
 					return fmt.Errorf("can not follow out of bounds array index at '%s'", x[:fi+1])
 				}
 			default:
@@ -648,6 +648,12 @@ func (x Expr) set(data, value any, fun string, one bool) error {
 			di, _ := stack[len(stack)-1].(fragIndex)
 			// first pass expands, second continues evaluation
 			if (di & descentFlag) == 0 {
+				if (di & descentChildFlag) == 0 {
+					// Every value matched by the fragment before the descent shares
+					// this index. Leave a copy for the values still on the stack so
+					// they get a first pass too.
+					stack = append(stack, di)
+				}
 				switch tv := prev.(type) {
 				case map[string]any:
 					// Put prev back and slide fi.
@@ -1146,6 +1152,11 @@ func (x Expr) set(data, value any, fun string, one bool) error {
 						}
 					}
 				}
+			}
+		case MixedUnion:
+			got := tf.get(prev, data)
+			for i := len(got) - 1; 0 <= i; i-- {
+				stack = stackAddValue(stack, got[i])
 			}
 		case *Filter:
 			ns, _ := tf.evalWithRoot(stack, prev, data)

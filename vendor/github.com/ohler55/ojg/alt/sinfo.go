@@ -88,6 +88,7 @@ func buildFields(rt reflect.Type, u byte, omitEmpty bool) (fa []*finfo) {
 	default:
 		fa = buildLowFields(rt, (maskNested&u) == 0, omitEmpty)
 	}
+	fa = dominantFields(rt, fa, (maskByTag&u) != 0)
 	sort.Slice(fa, func(i, j int) bool { return 0 > strings.Compare(fa[i].key, fa[j].key) })
 	return
 }
@@ -95,16 +96,21 @@ func buildFields(rt reflect.Type, u byte, omitEmpty bool) (fa []*finfo) {
 func buildTagFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 	for i := rt.NumField() - 1; 0 <= i; i-- {
 		f := rt.Field(i)
-		name := []byte(f.Name)
-		if len(name) == 0 || 'a' <= name[0] || name[0] == '_' {
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		flatten := nested && (!hasTagName(tag) || !f.IsExported())
+		if skipField(&f, flatten) {
 			continue
 		}
 		var fx byte
-		if f.Anonymous && nested && f.Type.Kind() != reflect.Interface {
+		if f.Anonymous && flatten && isEmbeddedStruct(f.Type) {
 			if f.Type.Kind() == reflect.Pointer {
 				for _, fi := range buildTagFields(f.Type.Elem(), nested, omitEmpty) {
 					fi.index = append([]int{i}, fi.index...)
-					fi.value = fi.ivalue
+					fi.value = skipNilEmbed(fi.ivalue)
+					fi.ivalue = fi.value
 					fa = append(fa, fi)
 				}
 			} else {
@@ -121,12 +127,6 @@ func buildTagFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 				switch parts[0] {
 				case "":
 					key = f.Name
-				case "-":
-					if 1 < len(parts) {
-						key = "-"
-					} else {
-						continue
-					}
 				default:
 					key = parts[0]
 				}
@@ -148,16 +148,16 @@ func buildTagFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 func buildExactFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 	for i := rt.NumField() - 1; 0 <= i; i-- {
 		f := rt.Field(i)
-		name := []byte(f.Name)
-		if len(name) == 0 || 'a' <= name[0] || name[0] == '_' {
+		if skipField(&f, nested) {
 			continue
 		}
 		switch {
-		case f.Anonymous && nested && f.Type.Kind() != reflect.Interface:
+		case f.Anonymous && nested && isEmbeddedStruct(f.Type):
 			if f.Type.Kind() == reflect.Pointer {
 				for _, fi := range buildExactFields(f.Type.Elem(), nested, omitEmpty) {
 					fi.index = append([]int{i}, fi.index...)
-					fi.value = fi.ivalue
+					fi.value = skipNilEmbed(fi.ivalue)
+					fi.ivalue = fi.value
 					fa = append(fa, fi)
 				}
 			} else {
@@ -179,15 +179,16 @@ func buildExactFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 func buildLowFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 	for i := rt.NumField() - 1; 0 <= i; i-- {
 		f := rt.Field(i)
-		name := []byte(f.Name)
-		if len(name) == 0 || 'a' <= name[0] || name[0] == '_' {
+		if skipField(&f, nested) {
 			continue
 		}
-		if f.Anonymous && nested && f.Type.Kind() != reflect.Interface {
+		name := []byte(f.Name)
+		if f.Anonymous && nested && isEmbeddedStruct(f.Type) {
 			if f.Type.Kind() == reflect.Pointer {
 				for _, fi := range buildLowFields(f.Type.Elem(), nested, omitEmpty) {
 					fi.index = append([]int{i}, fi.index...)
-					fi.value = fi.ivalue
+					fi.value = skipNilEmbed(fi.ivalue)
+					fi.ivalue = fi.value
 					fa = append(fa, fi)
 				}
 			} else {
@@ -213,4 +214,101 @@ func buildLowFields(rt reflect.Type, nested, omitEmpty bool) (fa []*finfo) {
 		}
 	}
 	return
+}
+
+// isEmbeddedStruct returns true if the fields of an embedded field of type rt
+// are decomposed in place of the field itself. That is only the case for a
+// struct or a pointer to a struct. Any other embedded type, such as
+// `type Count int`, is decomposed as a field named after the type, the same
+// as encoding/json does.
+// skipField reports whether a struct field is left out, the same as for
+// encoding/json. An unexported field is left out unless it is an embedded
+// struct, or a pointer to one, that is flattened. The exported fields of
+// that struct are then used in its place.
+func skipField(f *reflect.StructField, flatten bool) bool {
+	return !f.IsExported() && !(flatten && f.Anonymous && isEmbeddedStruct(f.Type))
+}
+
+// hasTagName returns true if a json tag gives a field name. As with
+// encoding/json, an exported embedded struct with a name in its json tag is
+// not flattened but used as a field with that name. An unexported one can
+// not be read or set as a value so its fields are still flattened.
+func hasTagName(tag string) bool {
+	name, _, _ := strings.Cut(tag, ",")
+	return 0 < len(name)
+}
+
+func isEmbeddedStruct(rt reflect.Type) bool {
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	return rt.Kind() == reflect.Struct
+}
+
+// skipNilEmbed wraps the value function of a field reached through an
+// embedded pointer so that the field is omitted when that pointer is nil
+// instead of panicking, the same as encoding/json does.
+func skipNilEmbed(vf valFunc) valFunc {
+	return func(fi *finfo, rv reflect.Value, addr uintptr) (any, reflect.Value, bool) {
+		if _, err := rv.FieldByIndexErr(fi.index); err != nil {
+			return nil, nilValue, true
+		}
+		return vf(fi, rv, addr)
+	}
+}
+
+// dominantFields removes the fields that are hidden by another field with the
+// same key. That happens when a field of an embedded struct has the same key
+// as a field of the outer struct or of another embedded struct. The rules are
+// the same as for encoding/json. The field with the shortest index (the least
+// nested) wins. If more than one field has that depth then a field with a
+// json tag name wins when byTag is true and it is the only one. Otherwise all
+// the fields with that key are dropped.
+func dominantFields(rt reflect.Type, fa []*finfo, byTag bool) []*finfo {
+	groups := make(map[string][]*finfo, len(fa))
+	for _, fi := range fa {
+		groups[fi.key] = append(groups[fi.key], fi)
+	}
+	if len(groups) == len(fa) {
+		return fa
+	}
+	keep := fa[:0]
+	for _, fi := range fa {
+		if dominantField(rt, groups[fi.key], byTag) == fi {
+			keep = append(keep, fi)
+		}
+	}
+	return keep
+}
+
+func dominantField(rt reflect.Type, group []*finfo, byTag bool) (dom *finfo) {
+	if len(group) == 1 {
+		return group[0]
+	}
+	depth := len(group[0].index)
+	for _, fi := range group[1:] {
+		if len(fi.index) < depth {
+			depth = len(fi.index)
+		}
+	}
+	var top []*finfo
+	for _, fi := range group {
+		if len(fi.index) == depth {
+			top = append(top, fi)
+		}
+	}
+	if len(top) == 1 {
+		return top[0]
+	}
+	if byTag {
+		for _, fi := range top {
+			if tag, _, _ := strings.Cut(rt.FieldByIndex(fi.index).Tag.Get("json"), ","); 0 < len(tag) {
+				if dom != nil {
+					return nil
+				}
+				dom = fi
+			}
+		}
+	}
+	return dom
 }

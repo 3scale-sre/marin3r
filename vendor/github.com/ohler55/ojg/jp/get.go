@@ -283,6 +283,12 @@ func (x Expr) Get(data any) (results []any) {
 			top := (di & descentChildFlag) == 0
 			// first pass expands, second continues evaluation
 			if (di & descentFlag) == 0 {
+				if (di & descentChildFlag) == 0 {
+					// Every value matched by the fragment before the descent shares
+					// this index. Leave a copy for the values still on the stack so
+					// they get a first pass too.
+					stack = append(stack, di)
+				}
 				switch tv := prev.(type) {
 				case map[string]any:
 					// Put prev back and slide fi.
@@ -765,6 +771,15 @@ func (x Expr) Get(data any) (results []any) {
 					stack = stack[:before]
 				}
 			}
+		case MixedUnion:
+			got := tf.get(prev, data)
+			if int(fi) == len(x)-1 { // last one
+				results = append(results, got...)
+			} else {
+				for i := len(got) - 1; 0 <= i; i-- {
+					stack = stackAddValue(stack, got[i])
+				}
+			}
 		case *Proc:
 			got := tf.Procedure.Get(prev)
 			if int(fi) == len(x)-1 { // last one
@@ -1067,6 +1082,12 @@ func (x Expr) FirstFound(data any) (any, bool) {
 			di, _ := stack[len(stack)-1].(fragIndex)
 			// first pass expands, second continues evaluation
 			if (di & descentFlag) == 0 {
+				if (di & descentChildFlag) == 0 {
+					// Every value matched by the fragment before the descent shares
+					// this index. Leave a copy for the values still on the stack so
+					// they get a first pass too.
+					stack = append(stack, di)
+				}
 				switch tv := prev.(type) {
 				case map[string]any:
 					// Put prev back and slide fi.
@@ -1485,6 +1506,17 @@ func (x Expr) FirstFound(data any) (any, bool) {
 				}
 			default:
 				start := tf[0]
+				if int(fi) == len(x)-1 { // last one
+					rv := reflect.Indirect(reflect.ValueOf(tv))
+					switch rv.Kind() {
+					case reflect.Slice, reflect.Array:
+						var step int
+						start, _, step = tf.startEndStep(rv.Len())
+						if step == 0 {
+							continue
+						}
+					}
+				}
 				if start == SliceNotSet {
 					start = 0
 				}
@@ -1516,6 +1548,17 @@ func (x Expr) FirstFound(data any) (any, bool) {
 					result := stack[len(stack)-1]
 					stack = stack[:before]
 					return result, true
+				}
+			}
+		case MixedUnion:
+			got := tf.get(prev, data)
+			if int(fi) == len(x)-1 { // last one
+				if 0 < len(got) {
+					return got[0], true
+				}
+			} else {
+				for i := len(got) - 1; 0 <= i; i-- {
+					stack = stackAddValue(stack, got[i])
 				}
 			}
 		case *Proc:

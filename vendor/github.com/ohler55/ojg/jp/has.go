@@ -68,7 +68,7 @@ func (x Expr) Has(data any) bool {
 				default:
 					if rt := reflect.TypeOf(v); rt != nil {
 						switch rt.Kind() {
-						case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+						case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 							stack = append(stack, v)
 						}
 					}
@@ -118,7 +118,7 @@ func (x Expr) Has(data any) bool {
 				default:
 					if rt := reflect.TypeOf(v); rt != nil {
 						switch rt.Kind() {
-						case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+						case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 							stack = append(stack, v)
 						}
 					}
@@ -142,7 +142,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -166,7 +166,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -191,7 +191,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -216,7 +216,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -251,7 +251,7 @@ func (x Expr) Has(data any) bool {
 					}
 				}
 			default:
-				if v, has = reflectGetWildOne(tv); has {
+				for _, v = range reflectGetWild(tv) {
 					if int(fi) == len(x)-1 { // last one
 						return true
 					}
@@ -264,7 +264,7 @@ func (x Expr) Has(data any) bool {
 					default:
 						if rt := reflect.TypeOf(v); rt != nil {
 							switch rt.Kind() {
-							case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+							case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 								stack = append(stack, v)
 							}
 						}
@@ -275,6 +275,12 @@ func (x Expr) Has(data any) bool {
 			di, _ := stack[len(stack)-1].(fragIndex)
 			// first pass expands, second continues evaluation
 			if (di & descentFlag) == 0 {
+				if (di & descentChildFlag) == 0 {
+					// Every value matched by the fragment before the descent shares
+					// this index. Leave a copy for the values still on the stack so
+					// they get a first pass too.
+					stack = append(stack, di)
+				}
 				switch tv := prev.(type) {
 				case map[string]any:
 					// Put prev back and slide fi.
@@ -296,7 +302,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -323,7 +329,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -351,7 +357,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -379,7 +385,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -539,7 +545,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -568,7 +574,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -588,7 +594,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -615,7 +621,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -635,7 +641,7 @@ func (x Expr) Has(data any) bool {
 						default:
 							if rt := reflect.TypeOf(v); rt != nil {
 								switch rt.Kind() {
-								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+								case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 									stack = append(stack, v)
 								}
 							}
@@ -671,11 +677,7 @@ func (x Expr) Has(data any) bool {
 					}
 				}
 			default:
-				start := tf[0]
-				if start == SliceNotSet {
-					start = 0
-				}
-				if v, has = reflectGetNth(tv, start); has {
+				for _, v = range reflectGetSlice(tv, tf) {
 					if int(fi) == len(x)-1 { // last one
 						return true
 					}
@@ -687,11 +689,22 @@ func (x Expr) Has(data any) bool {
 					default:
 						if rt := reflect.TypeOf(v); rt != nil {
 							switch rt.Kind() {
-							case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array:
+							case reflect.Pointer, reflect.Slice, reflect.Struct, reflect.Array, reflect.Map:
 								stack = append(stack, v)
 							}
 						}
 					}
+				}
+			}
+		case MixedUnion:
+			got := tf.get(prev, data)
+			if int(fi) == len(x)-1 { // last one
+				if 0 < len(got) {
+					return true
+				}
+			} else {
+				for i := len(got) - 1; 0 <= i; i-- {
+					stack = stackAddValue(stack, got[i])
 				}
 			}
 		case *Filter:

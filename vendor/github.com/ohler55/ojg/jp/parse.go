@@ -5,8 +5,10 @@ package jp
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ohler55/ojg"
@@ -18,7 +20,7 @@ const (
 		"................................" + // 0x00
 		"...o.o..........oooooooooo.o...o" + // 0x20
 		".oooooooooooooooooooooooooo...oo" + // 0x40
-		".oooooooooooooooooooooooooooooo." + // 0x60
+		".ooooooooooooooooooooooooooo.oo." + // 0x60
 		"oooooooooooooooooooooooooooooooo" + // 0x80
 		"oooooooooooooooooooooooooooooooo" + // 0xa0
 		"oooooooooooooooooooooooooooooooo" + // 0xc0
@@ -32,6 +34,18 @@ const (
 		".ov.v.ovv.oo.o.ovvvvvvvvvv..ooo." + // 0x20
 		"v..............................." + // 0x40
 		".....ov.oo....v.....v.......o.o." + // 0x60
+		"................................" + // 0x80
+		"................................" + // 0xa0
+		"................................" + // 0xc0
+		"................................" //   0xe0
+
+	// s for a blank space character: space, tab, line feed, or carriage return
+	//   0123456789abcdef0123456789abcdef
+	spaceMap = "" +
+		".........ss..s.................." + // 0x00
+		"s..............................." + // 0x20
+		"................................" + // 0x40
+		"................................" + // 0x60
 		"................................" + // 0x80
 		"................................" + // 0xa0
 		"................................" + // 0xc0
@@ -101,6 +115,13 @@ func (p *parser) readExpr() (x Expr) {
 
 func (p *parser) nextFrag(first, lastDescent bool) (f Frag) {
 	if p.pos < len(p.buf) {
+		if !first && !lastDescent && spaceMap[p.buf[p.pos]] == 's' {
+			// Blank space can come before a segment but not after the last one.
+			start := p.pos
+			if b := p.nextNonSpace(); b != '.' && b != '[' {
+				p.pos = start
+			}
+		}
 		b := p.buf[p.pos]
 		p.pos++
 		switch b {
@@ -182,12 +203,26 @@ func (p *parser) afterBracket() Frag {
 	b := p.skipSpace()
 	switch b {
 	case '*':
-		// expect ]
+		// expect ] or a list
 		b := p.skipSpace()
-		if b != ']' {
+		switch b {
+		case ']':
+			return Wildcard('#')
+		case ',':
+			return p.readUnion(Wildcard('#'), b)
+		}
+		p.raise("not terminated")
+	case '.':
+		// [..] is the bracket form of a descent, emitted by
+		// Expr.BracketString. Without it the expression cannot be read back.
+		if len(p.buf) <= p.pos || p.buf[p.pos] != '.' {
+			p.raise("invalid bracket fragment")
+		}
+		p.pos++
+		if b = p.skipSpace(); b != ']' {
 			p.raise("not terminated")
 		}
-		return Wildcard('#')
+		return Descent('.')
 	case '\'', '"':
 		s := p.readStr(b)
 		b = p.skipSpace()
@@ -195,14 +230,18 @@ func (p *parser) afterBracket() Frag {
 		case ']':
 			return Child(s)
 		case ',':
-			return p.readUnion(s, b)
+			return p.readUnion(Child(s), b)
 		default:
 			p.raise("invalid bracket fragment")
 		}
 	case ':':
 		return p.readSlice(SliceNotSet)
 	case '?':
-		return p.readFilter()
+		f, b := p.readFilter()
+		if b == ',' {
+			return p.readUnion(f, b)
+		}
+		return f
 	case '(':
 		return p.readProc()
 	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
@@ -210,13 +249,13 @@ func (p *parser) afterBracket() Frag {
 		i, b = p.readInt(b)
 	Next:
 		switch b {
-		case ' ':
+		case ' ', '\t', '\n', '\r':
 			b = p.skipSpace()
 			goto Next
 		case ']':
 			return Nth(i)
 		case ',':
-			return p.readUnion(int64(i), b)
+			return p.readUnion(Nth(i), b)
 		case ':':
 			return p.readSlice(i)
 		default:
@@ -249,10 +288,17 @@ func (p *parser) readInt(b byte) (int, byte) {
 		b = p.buf[p.pos]
 		p.pos++
 	}
+	// RFC 9535 limits an index to the I-JSON range of -(2^53)+1 to (2^53)-1.
+	// The mask keeps the limit within an int on 32 bit platforms.
+	const limit = (1<<53 - 1) & math.MaxInt
 	start := p.pos
-	var i int
+	var u uint
 	for '0' <= b && b <= '9' {
-		i = i*10 + int(b-'0')
+		d := uint(b - '0')
+		if (limit-d)/10 < u {
+			p.raise("number out of range")
+		}
+		u = u*10 + d
 		if len(p.buf) <= p.pos {
 			break
 		}
@@ -262,6 +308,7 @@ func (p *parser) readInt(b byte) (int, byte) {
 	if p.pos == start {
 		p.raise("expected a number")
 	}
+	i := int(u)
 	if neg {
 		i = -i
 	}
@@ -281,10 +328,18 @@ func (p *parser) readNum(b byte) any {
 		num = append(num, b)
 		p.pos++
 	}
+	digits := num
+	if digits[0] == '-' {
+		digits = digits[1:]
+	}
+	if 1 < len(digits) && digits[0] == '0' {
+		p.raise("a number can not have a leading zero")
+	}
 	switch b {
 	case '.':
 		num = append(num, b)
 		p.pos++
+		start := len(num)
 		for p.pos < len(p.buf) {
 			b = p.buf[p.pos]
 			if b < '0' || '9' < b {
@@ -292,6 +347,9 @@ func (p *parser) readNum(b byte) any {
 			}
 			num = append(num, b)
 			p.pos++
+		}
+		if len(num) == start {
+			p.raise("expected a number")
 		}
 		if b == 'e' || b == 'E' {
 			p.pos++
@@ -301,7 +359,10 @@ func (p *parser) readNum(b byte) any {
 			}
 			b = p.buf[p.pos]
 		} else {
-			f, _ := strconv.ParseFloat(string(num), 64)
+			f, err := strconv.ParseFloat(string(num), 64)
+			if err != nil {
+				p.raise("%s", err)
+			}
 			return f
 		}
 	case 'e', 'E':
@@ -325,6 +386,7 @@ func (p *parser) readNum(b byte) any {
 			p.raise("expected a number")
 		}
 	}
+	start := len(num)
 	for p.pos < len(p.buf) {
 		b = p.buf[p.pos]
 		if b < '0' || '9' < b {
@@ -333,19 +395,35 @@ func (p *parser) readNum(b byte) any {
 		num = append(num, b)
 		p.pos++
 	}
-	f, _ := strconv.ParseFloat(string(num), 64)
+	if len(num) == start {
+		p.raise("expected a number")
+	}
+	f, err := strconv.ParseFloat(string(num), 64)
+	if err != nil {
+		p.raise("%s", err)
+	}
 	return f
 }
 
 func (p *parser) readSlice(i int) Frag {
+	f, b := p.readSliceMember(i)
+	if b == ',' {
+		return p.readUnion(f, b)
+	}
+	return f
+}
+
+// readSliceMember reads the rest of a slice after the start and returns the
+// slice along with the ']' or ',' that ends it.
+func (p *parser) readSliceMember(i int) (Slice, byte) {
 	if len(p.buf) <= p.pos {
 		p.raise("not terminated")
 	}
 	f := Slice{i, SliceNotSet, SliceNotSet}
 	b := p.buf[p.pos]
-	if b == ']' {
+	if b == ']' || b == ',' {
 		p.pos++
-		return f
+		return f, b
 	}
 	b = p.skipSpace()
 	// read the end
@@ -353,62 +431,102 @@ func (p *parser) readSlice(i int) Frag {
 		if len(p.buf) <= p.pos {
 			p.raise("not terminated")
 		}
-		b = p.buf[p.pos]
-		p.pos++
-		if b != ']' {
+		b = p.skipSpace()
+		if b != ']' && b != ',' {
 			f[2], b = p.readInt(b)
 		}
-	} else {
+	} else if b != ']' && b != ',' {
 		f[1], b = p.readInt(b)
+		if spaceMap[b] == 's' {
+			b = p.skipSpace()
+		}
 		if b == ':' {
 			if len(p.buf) <= p.pos {
 				p.raise("not terminated")
 			}
-			b = p.buf[p.pos]
-			p.pos++
-			if b != ']' {
+			b = p.skipSpace()
+			if b != ']' && b != ',' {
 				f[2], b = p.readInt(b)
 			}
 		}
 	}
-	if b != ']' {
+	if spaceMap[b] == 's' {
+		b = p.skipSpace()
+	}
+	if b != ']' && b != ',' {
 		p.raise("invalid slice syntax")
 	}
-	return f
+	return f, b
 }
 
-func (p *parser) readUnion(v any, b byte) Frag {
+// readUnion reads the members of a bracketed list after the first member. A
+// list of only names and indexes is returned as a Union. A list that also has
+// a slice, a wildcard, or a filter is returned as a MixedUnion (RFC 9535
+// section 2.5.1).
+func (p *parser) readUnion(first Frag, b byte) Frag {
 	if len(p.buf) <= p.pos {
 		p.raise("not terminated")
 	}
-	f := Union{v}
+	list := []Frag{first}
 	for {
 		switch b {
 		case ',':
 			// next union member
 		case ']':
-			return f
+			return unionOf(list)
 		default:
 			p.raise("invalid union syntax")
 		}
 		b = p.skipSpace()
 		switch b {
 		case '\'', '"':
-			var s string
-			s = p.readStr(b)
+			list = append(list, Child(p.readStr(b)))
 			b = p.skipSpace()
-			f = append(f, s)
 		case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 			var i int
 			i, b = p.readInt(b)
-			f = append(f, int64(i))
-			if b == ' ' {
+			if spaceMap[b] == 's' {
 				b = p.skipSpace()
 			}
+			if b == ':' {
+				var s Slice
+				s, b = p.readSliceMember(i)
+				list = append(list, s)
+			} else {
+				list = append(list, Nth(i))
+			}
+		case ':':
+			var s Slice
+			s, b = p.readSliceMember(SliceNotSet)
+			list = append(list, s)
+		case '*':
+			list = append(list, Wildcard('#'))
+			b = p.skipSpace()
+		case '?':
+			var f *Filter
+			f, b = p.readFilter()
+			list = append(list, f)
 		default:
 			p.raise("invalid union syntax")
 		}
 	}
+}
+
+// unionOf returns a Union if all the members of the list are a Child or an
+// Nth and a MixedUnion otherwise.
+func unionOf(list []Frag) Frag {
+	u := make(Union, 0, len(list))
+	for _, f := range list {
+		switch tf := f.(type) {
+		case Child:
+			u = append(u, string(tf))
+		case Nth:
+			u = append(u, int64(tf))
+		default:
+			return MixedUnion(list)
+		}
+	}
+	return u
 }
 
 func (p *parser) readHex(b byte) (i byte) {
@@ -431,11 +549,17 @@ func (p *parser) readEscStr(start int, term byte) string {
 	buf = append(buf, p.buf[start:p.pos]...)
 	var b byte
 top:
-	for p.pos < len(p.buf) {
+	for {
+		if len(p.buf) <= p.pos {
+			p.raise("not terminated")
+		}
 		b = p.buf[p.pos]
 		p.pos++
 		switch b {
 		case '\\':
+			if len(p.buf) <= p.pos {
+				p.raise("not terminated")
+			}
 			b = p.buf[p.pos]
 			p.pos++
 			switch b {
@@ -455,6 +579,8 @@ top:
 				buf = append(buf, '\'')
 			case '\\':
 				buf = append(buf, '\\')
+			case '/':
+				buf = append(buf, '/')
 			case 'x':
 				if len(p.buf) <= p.pos {
 					goto fail
@@ -479,6 +605,20 @@ top:
 					p.pos++
 					r = (r << 4) | rune(p.readHex(b))
 				}
+				// A high surrogate escape followed by a low surrogate escape is one rune.
+				if utf16.IsSurrogate(r) && p.pos+6 <= len(p.buf) && p.buf[p.pos] == '\\' && (p.buf[p.pos+1] == 'u' || p.buf[p.pos+1] == 'U') {
+					var r2 rune
+					for _, c := range p.buf[p.pos+2 : p.pos+6] {
+						r2 = (r2 << 4) | rune(p.readHex(c))
+					}
+					if d := utf16.DecodeRune(r, r2); d != utf8.RuneError {
+						r = d
+						p.pos += 6
+					}
+				}
+				if utf16.IsSurrogate(r) {
+					p.raise("unpaired surrogate 0x%04x", r)
+				}
 				buf = utf8.AppendRune(buf, r)
 			default:
 				goto fail
@@ -486,6 +626,9 @@ top:
 		case term:
 			break top
 		default:
+			if b < 0x20 {
+				p.raise("control character 0x%02x must be escaped", b)
+			}
 			buf = append(buf, b)
 		}
 	}
@@ -496,7 +639,10 @@ fail:
 
 func (p *parser) readStr(term byte) string {
 	start := p.pos
-	for p.pos < len(p.buf) {
+	for {
+		if len(p.buf) <= p.pos {
+			p.raise("not terminated")
+		}
 		b := p.buf[p.pos]
 		p.pos++
 		if b == term {
@@ -505,6 +651,9 @@ func (p *parser) readStr(term byte) string {
 		if b == '\\' {
 			return p.readEscStr(start, term)
 		}
+		if b < 0x20 {
+			p.raise("control character 0x%02x must be escaped", b)
+		}
 	}
 	return string(p.buf[start : p.pos-1])
 }
@@ -512,7 +661,10 @@ func (p *parser) readStr(term byte) string {
 func (p *parser) readRegex() *regexp.Regexp {
 	start := p.pos
 out:
-	for p.pos < len(p.buf) {
+	for {
+		if len(p.buf) <= p.pos {
+			p.raise("not terminated")
+		}
 		b := p.buf[p.pos]
 		p.pos++
 		switch b {
@@ -529,27 +681,56 @@ out:
 	return rx
 }
 
-func (p *parser) readFilter() *Filter {
+// readFilter reads a filter and returns it along with the ']' or ',' that
+// ends it.
+func (p *parser) readFilter() (*Filter, byte) {
 	if len(p.buf) <= p.pos {
 		p.raise("not terminated")
 	}
 	eq := precedentCorrect(p.readEq())
 	eq = reduceGroups(eq, nil)
 	b := p.nextNonSpace()
-	if len(p.buf) <= p.pos || b != ']' {
+	if len(p.buf) <= p.pos || (b != ']' && b != ',') {
 		p.raise("not terminated")
 	}
+	p.checkTest(eq)
 	p.pos++
 
-	return eq.Filter()
+	return eq.Filter(), b
+}
+
+// checkTest raises an error if a literal, or length or count which return a
+// value, is used as a test instead of in a comparison, or if match or search,
+// which return a logical result, is compared (RFC 9535 sections 2.3.5.1 and
+// 2.4.3).
+func (p *parser) checkTest(e *Equation) {
+	switch e.o {
+	case nil:
+		if _, ok := e.result.(Expr); !ok {
+			p.raise("a literal must be used in a comparison")
+		}
+	case and, or:
+		p.checkTest(e.left)
+		p.checkTest(e.right)
+	case not, group:
+		p.checkTest(e.left)
+	case length, count:
+		p.raise("%s must be used in a comparison", e.o.name)
+	case eq, neq, lt, gt, lte, gte:
+		for _, side := range [2]*Equation{e.left, e.right} {
+			if side.o == match || side.o == search {
+				p.raise("%s can not be used in a comparison", side.o.name)
+			}
+		}
+	}
 }
 
 func (p *parser) readProc() *Proc {
-	end := bytes.Index(p.buf, []byte{')', ']'})
+	end := bytes.Index(p.buf[p.pos:], []byte{')', ']'})
 	if end < 0 {
 		p.raise("not terminated")
 	}
-	end++
+	end += p.pos + 1
 	code := p.buf[p.pos-1 : end]
 	p.pos = end + 1
 
@@ -639,17 +820,35 @@ func (p *parser) readToken() []byte {
 }
 
 func (p *parser) readOpArgs(o *op) (eq *Equation) {
-	if p.buf[p.pos] != '(' {
+	if len(p.buf) <= p.pos || p.buf[p.pos] != '(' {
 		p.raise("expected a %s function", o.name)
 	}
 	eq = &Equation{o: o}
 	p.pos++
 	eq.left = p.readEq()
+	switch o {
+	case count:
+		if _, ok := eq.left.result.(Expr); !ok {
+			p.raise("expected a query argument to count")
+		}
+	case length, match, search:
+		if x, ok := eq.left.result.(Expr); ok && !x.Normal() {
+			p.raise("expected a singular query argument to %s", o.name)
+		}
+	}
 	b := p.nextNonSpace()
 	if b == ',' {
+		if o.cnt < 2 {
+			p.raise("too many arguments to %s", o.name)
+		}
 		p.pos++
 		eq.right = p.readEq()
+		if x, ok := eq.right.result.(Expr); ok && (o == match || o == search) && !x.Normal() {
+			p.raise("expected a singular query argument to %s", o.name)
+		}
 		b = p.nextNonSpace()
+	} else if 1 < o.cnt {
+		p.raise("not enough arguments to %s", o.name)
 	}
 	if b != ')' {
 		p.raise("not terminated")
@@ -702,6 +901,13 @@ func (p *parser) readEqOp() (o *op) {
 			if len(token) == 0 || !partialOp(token, b) {
 				break
 			}
+		} else if b == '-' && opMap[string(token)] != nil && p.pos+1 < len(p.buf) && '0' <= p.buf[p.pos+1] && p.buf[p.pos+1] <= '9' {
+			// A minus directly after an operator and before a digit starts a negative number.
+			break
+		}
+		if b == '!' && (string(token) == and.name || string(token) == or.name) {
+			// A '!' directly after && or || negates the right side.
+			break
 		}
 		token = append(token, b)
 		if b == '-' && 1 < len(token) {
@@ -725,7 +931,7 @@ func (p *parser) skipSpace() (b byte) {
 	for p.pos < len(p.buf) {
 		b = p.buf[p.pos]
 		p.pos++
-		if b != ' ' {
+		if spaceMap[b] != 's' {
 			break
 		}
 	}
@@ -735,7 +941,7 @@ func (p *parser) skipSpace() (b byte) {
 func (p *parser) nextNonSpace() (b byte) {
 	for p.pos < len(p.buf) {
 		b2 := p.buf[p.pos]
-		if b2 != ' ' {
+		if spaceMap[b2] != 's' {
 			b = b2
 			break
 		}
