@@ -173,3 +173,12 @@ If alpha workflows were disabled during bootstrap, re-enable the canary's alpha 
 immediately before merging its migration PR, with unrelated source merges paused. A merge
 missed while disabled is not replayed on re-enable. Verify the staging upgrade before
 activating the second consumer.
+
+## Community operator catalogs
+
+Publishing a release to the public community catalogs (OperatorHub.io and the
+OpenShift embedded OperatorHub) is a separate, manual step that follows a
+stable release. It is not part of the shared publisher. Intermediate versions
+can be skipped. The full procedure, the required `containerImage` digest edit,
+local validation gates and the known failure modes are documented in
+[Publishing to the community operator catalogs](community-catalogs.md).

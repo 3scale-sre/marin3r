@@ -46,6 +46,7 @@ Lighweight, CRD based Envoy control plane for Kubernetes:
   - [**Operator**](docs/design/operator.md)
 - [**Development**](docs/development/README.md)
 - [**Release**](docs/release.md)
+- [**Publishing to the community operator catalogs**](docs/community-catalogs.md)
 
 ## **Overview**
 
