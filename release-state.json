@@ -290,8 +290,10 @@
       "channel": "alpha",
       "source": "7d06ddc11e1537c252cdf7f5202b8e4b898bbfab",
       "request": "51077308322",
-      "phase": "prepared",
-      "digests": {},
+      "phase": "operator",
+      "digests": {
+        "operator": "sha256:f5074b521b2dfe4c33ddca8839ec23b9ec847f32ba6e58c507f1237af95e0a3d"
+      },
       "catalog_base": "cf82d55aa76ac03c79dd5e01e021e0098e5b24b5",
       "worktree": "e683cf960980462b46a9f3bff99c234e46148841"
     }
