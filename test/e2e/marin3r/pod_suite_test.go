@@ -13,6 +13,8 @@ import (
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
 	operatorv1alpha1 "github.com/3scale-sre/marin3r/api/operator.marin3r/v1alpha1"
 	testutil "github.com/3scale-sre/marin3r/test/e2e/util"
+	envoy_config_route_v3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
+	envoy_type_matcher_v3 "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/phayes/freeport"
@@ -35,7 +37,7 @@ var _ = Describe("Envoy pods", func() {
 		var err error
 		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
 			types.NamespacedName{Name: "instance", Namespace: testNamespace},
-			operatorv1alpha1.DiscoveryServiceSpec{Debug: ptr.To(true)})
+			operatorv1alpha1.DiscoveryServiceSpec{Image: testutil.DiscoveryImage(), Debug: ptr.To(true)})
 		Expect(err).NotTo(HaveOccurred())
 
 	})
@@ -89,7 +91,6 @@ var _ = Describe("Envoy pods", func() {
 			By(fmt.Sprintf("forwarding the Pod's port to localhost: %v", localPort))
 			stopCh = make(chan struct{})
 			readyCh = make(chan struct{})
-			logger.Info(fmt.Sprintf("%v", cfg))
 			go func() {
 				defer GinkgoRecover()
 				fw, err := testutil.NewTestPortForwarder(cfg, *pod, uint32(localPort), envoyListenerPort, GinkgoWriter, stopCh, readyCh)
@@ -135,15 +136,18 @@ var _ = Describe("Envoy pods", func() {
 
 		It("it will rollback the config on an Envoy NACK", func() {
 
-			By("updating the envoy resources with a listener that will fail to update")
+			By("updating the envoy resources with an invalid regular expression that Envoy rejects")
 			key := types.NamespacedName{Name: "test-envoyconfig", Namespace: testNamespace}
 			patch := client.MergeFrom(ec.DeepCopy())
+			route := testutil.DirectResponseRouteV3("direct_response", "OK")
+			route.VirtualHosts[0].Routes[0].Match.PathSpecifier = &envoy_config_route_v3.RouteMatch_SafeRegex{
+				SafeRegex: &envoy_type_matcher_v3.RegexMatcher{Regex: "("},
+			}
 			ec.Spec = testutil.GenerateEnvoyConfig(key, nodeID, envoy.APIv3,
 				nil,
 				nil,
-				[]envoy.Resource{testutil.DirectResponseRouteV3("direct_response", "OK")},
-				// Envoy listeners don't allow bind address changes
-				[]envoy.Resource{testutil.HTTPListener("http", "direct_response", "router_filter", testutil.GetAddressV3("0.0.0.0", 30333), nil)},
+				[]envoy.Resource{route},
+				[]envoy.Resource{testutil.HTTPListener("http", "direct_response", "router_filter", testutil.GetAddressV3("0.0.0.0", envoyListenerPort), nil)},
 				[]envoy.Resource{testutil.HTTPFilterRouter("router_filter")},
 				nil,
 				nil,
@@ -152,10 +156,12 @@ var _ = Describe("Envoy pods", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			Eventually(func() bool {
-				err = k8sClient.Get(context.Background(), key, ec)
+				if err := k8sClient.Get(context.Background(), key, ec); err != nil || ec.Status.CacheState == nil {
+					return false
+				}
 
 				return *ec.Status.CacheState == marin3rv1alpha1.RollbackState
-			}, timeout, poll).ShouldNot(BeTrue())
+			}, timeout, poll).Should(BeTrue())
 
 			By("validating the envoy Pod still replis anything with 200 OK")
 			var resp *http.Response

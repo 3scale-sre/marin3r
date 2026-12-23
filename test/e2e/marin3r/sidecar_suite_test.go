@@ -33,7 +33,7 @@ var _ = Describe("Envoy sidecars", func() {
 		var err error
 		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
 			types.NamespacedName{Name: "instance", Namespace: testNamespace},
-			operatorv1alpha1.DiscoveryServiceSpec{Debug: ptr.To(true)})
+			operatorv1alpha1.DiscoveryServiceSpec{Image: testutil.DiscoveryImage(), Debug: ptr.To(true)})
 		Expect(err).NotTo(HaveOccurred())
 	})
 

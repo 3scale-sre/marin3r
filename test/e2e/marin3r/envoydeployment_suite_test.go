@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/3scale-sre/marin3r/api/envoy"
-	"github.com/3scale-sre/marin3r/api/envoy/defaults"
 	marin3rv1alpha1 "github.com/3scale-sre/marin3r/api/marin3r/v1alpha1"
 	operatorv1alpha1 "github.com/3scale-sre/marin3r/api/operator.marin3r/v1alpha1"
 	testutil "github.com/3scale-sre/marin3r/test/e2e/util"
@@ -35,7 +34,7 @@ var _ = Describe("EnvoyDeployment", func() {
 		var err error
 		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
 			types.NamespacedName{Name: "instance", Namespace: testNamespace},
-			operatorv1alpha1.DiscoveryServiceSpec{Debug: ptr.To(true)})
+			operatorv1alpha1.DiscoveryServiceSpec{Image: testutil.DiscoveryImage(), Debug: ptr.To(true)})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
@@ -103,8 +102,8 @@ var _ = Describe("EnvoyDeployment", func() {
 				Spec: operatorv1alpha1.EnvoyDeploymentSpec{
 					DiscoveryServiceRef: ds.GetName(),
 					EnvoyConfigRef:      ec.GetName(),
-					Image:               ptr.To(defaults.ImageRepo + ":" + envoyVersionV3),
-					InitManager:         &operatorv1alpha1.InitManager{},
+					Image:               ptr.To(testutil.EnvoyImage(envoyVersionV3)),
+					InitManager:         &operatorv1alpha1.InitManager{Image: ptr.To(testutil.HelperImage())},
 				},
 			}
 
