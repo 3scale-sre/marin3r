@@ -173,7 +173,7 @@ metadata:
     categories: Networking
     certified: "false"
     containerImage: quay.io/3scale-sre/marin3r
-    createdAt: "2026-12-23T11:34:27Z"
+    createdAt: "2026-12-23T11:49:04Z"
     description: Lighweight, CRD based Envoy control plane for Kubernetes
     operators.operatorframework.io/builder: operator-sdk-v1.42.3
     operators.operatorframework.io/internal-objects: '["envoyconfigrevisions.marin3r.3scale.net","discoveryservicecertificates.operator.marin3r.3scale.net"]'
@@ -1056,7 +1056,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.annotations['olm.targetNamespaces']
-                image: quay.io/3scale-sre/marin3r:v0.14.2-alpha.4
+                image: quay.io/3scale-sre/marin3r@sha256:d69c221747712e7695920c793c25040043aab797dcb39ce247107888ef941d48
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -1134,7 +1134,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.annotations['olm.targetNamespaces']
-                image: quay.io/3scale-sre/marin3r:v0.14.2-alpha.4
+                image: quay.io/3scale-sre/marin3r@sha256:d69c221747712e7695920c793c25040043aab797dcb39ce247107888ef941d48
                 livenessProbe:
                   httpGet:
                     path: /healthz
