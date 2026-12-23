@@ -305,10 +305,10 @@
       "channel": "alpha",
       "source": "4201539783c645bfac73f56dcb80ffe3787523e4",
       "request": "51321340688",
-      "phase": "reserved",
+      "phase": "prepared",
       "digests": {},
       "catalog_base": "79b82ced8e58c1edddf394323df9a24489d7a76b",
-      "worktree": "8d6c06343eb7fa929e5c4f8e4ac9d0ed7c983a8e"
+      "worktree": "80734a024990c4103820aeeac89807c463dd00f1"
     }
   ],
   "baseline": "0.13.6-alpha.4"
