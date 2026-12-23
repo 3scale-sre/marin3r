@@ -305,13 +305,15 @@
       "channel": "alpha",
       "source": "4201539783c645bfac73f56dcb80ffe3787523e4",
       "request": "51321340688",
-      "phase": "catalog-ready",
+      "phase": "catalog",
       "digests": {
         "operator": "sha256:d69c221747712e7695920c793c25040043aab797dcb39ce247107888ef941d48",
-        "bundle": "sha256:ae78e5707379c433e8d8d4ce3271f0492c625d6a831874eb9d0cb9db9192e1cf"
+        "bundle": "sha256:ae78e5707379c433e8d8d4ce3271f0492c625d6a831874eb9d0cb9db9192e1cf",
+        "catalog": "sha256:8fcce8cb4bb629263534d5ce8f2f5746191f5a8e9af2fb95e29bd24c985bc9c3"
       },
       "catalog_base": "79b82ced8e58c1edddf394323df9a24489d7a76b",
-      "worktree": "dc098b2e7764408a6d98374174dc5bf9ed84a5d7"
+      "worktree": "dc098b2e7764408a6d98374174dc5bf9ed84a5d7",
+      "snapshot": "dc098b2e7764408a6d98374174dc5bf9ed84a5d7"
     }
   ],
   "baseline": "0.13.6-alpha.4"
