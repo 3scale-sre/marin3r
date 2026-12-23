@@ -36,11 +36,33 @@ import (
 // harness it follows the same generated default and MARIN3R_IMAGE override as
 // the operator instead of assuming an unrelated locally loaded :test tag.
 func HelperImage() string {
+	if image := os.Getenv("MARIN3R_E2E_HELPER_IMAGE"); image != "" {
+		return image
+	}
 	if image := os.Getenv("MARIN3R_E2E_OPERATOR_IMAGE"); image != "" {
 		return image
 	}
 
 	return operatorimage.Current()
+}
+
+// EnvoyImage lets an assessment run exercise an exact Envoy image reference
+// without changing the default release, mirroring HelperImage.
+func EnvoyImage(version string) string {
+	if image := os.Getenv("MARIN3R_E2E_ENVOY_IMAGE"); image != "" {
+		return image
+	}
+
+	return fmt.Sprintf("%s:%s", defaults.ImageRepo, version)
+}
+
+// DiscoveryImage lets an assessment run select the DiscoveryService image.
+func DiscoveryImage() *string {
+	if image := os.Getenv("MARIN3R_E2E_DISCOVERY_IMAGE"); image != "" {
+		return ptr.To(image)
+	}
+
+	return nil
 }
 
 const (
@@ -58,7 +80,7 @@ func GeneratePod(key types.NamespacedName, nodeID, envoyAPI, envoyVersion, disco
 			"init-manager",
 			"--api-version", envoyAPI,
 			"--xdss-host", fmt.Sprintf("marin3r-%s.%s.svc", discoveryService, key.Namespace),
-			"--envoy-image", fmt.Sprintf("%s:%s", defaults.ImageRepo, envoyVersion),
+			"--envoy-image", EnvoyImage(envoyVersion),
 		},
 		Env: []corev1.EnvVar{
 			{Name: "POD_NAME",
@@ -80,7 +102,7 @@ func GeneratePod(key types.NamespacedName, nodeID, envoyAPI, envoyVersion, disco
 
 	containers := []corev1.Container{{
 		Name:    "envoy",
-		Image:   fmt.Sprintf("%s:%s", defaults.ImageRepo, envoyVersion),
+		Image:   EnvoyImage(envoyVersion),
 		Command: []string{"envoy"},
 		Args: []string{
 			"-c", "/etc/envoy/bootstrap/config.json",
@@ -170,7 +192,11 @@ func GenerateDeploymentWithInjection(key types.NamespacedName, nodeID, envoyAPI,
 	dep.Spec.Template.Annotations["marin3r.3scale.net/envoy-extra-args"] = "--component-log-level config:debug"
 	dep.Spec.Template.Annotations["marin3r.3scale.net/ports"] = fmt.Sprintf("envoy-http:%v", envoyPort)
 	dep.Spec.Template.Annotations["marin3r.3scale.net/envoy-api-version"] = envoyAPI
-	dep.Spec.Template.Annotations["marin3r.3scale.net/envoy-image"] = fmt.Sprintf("%s:%s", defaults.ImageRepo, envoyVersion)
+	dep.Spec.Template.Annotations["marin3r.3scale.net/envoy-image"] = EnvoyImage(envoyVersion)
+	if image := os.Getenv("MARIN3R_E2E_HELPER_IMAGE"); image != "" {
+		dep.Spec.Template.Annotations["marin3r.3scale.net/init-manager.image"] = image
+		dep.Spec.Template.Annotations["marin3r.3scale.net/shutdown-manager.image"] = image
+	}
 
 	return dep
 }

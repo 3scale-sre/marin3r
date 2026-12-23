@@ -29,7 +29,7 @@ var _ = Describe("DiscoveryService intall and lifecycle", func() {
 		var err error
 		ds, err = cleanup.CreateDiscoveryService(ctx, k8sClient,
 			types.NamespacedName{Name: "instance", Namespace: testNamespace},
-			operatorv1alpha1.DiscoveryServiceSpec{})
+			operatorv1alpha1.DiscoveryServiceSpec{Image: testutil.DiscoveryImage()})
 		Expect(err).NotTo(HaveOccurred())
 	})
 

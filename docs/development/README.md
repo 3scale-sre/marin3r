@@ -279,6 +279,27 @@ the entire ordered scenario and are cleaned after final diagnostics.
 uses the caller's current context or overwrites the developer kubeconfig.
 Namespaces and registry ports are not separately configured.
 
+#### Assessment image overrides
+
+The runtime suite accepts exact image references without changing the default
+Envoy release, operator candidate, or DiscoveryService defaults. Each override
+is optional and independent:
+
+| Variable | Applies to |
+|---|---|
+| `MARIN3R_E2E_ENVOY_IMAGE` | Standalone Pods, injected sidecars and EnvoyDeployments; starts the `envoy` executable explicitly |
+| `MARIN3R_E2E_HELPER_IMAGE` | init-manager and shutdown-manager containers |
+| `MARIN3R_E2E_DISCOVERY_IMAGE` | DiscoveryService `spec.image` |
+
+Set these in the environment of `go test ./test/e2e/marin3r` for a prepared
+local Kind cluster. Preload the selected image and every helper image into the
+cluster first; the suite does not pull them. Without overrides, existing
+defaults are retained.
+
+The NACK scenario publishes an invalid route regular expression, waits for the
+controller's `Rollback` state, and verifies the last-good HTTP response. Merely
+changing a listener's bind port is not a reliable NACK trigger.
+
 The Linux host needs a usable runtime, `kubectl`, Git, Go, Make, curl, GNU `df`
 and `flock`. The upgrade lane additionally needs `skopeo`. Preflight requires
 at least 15 GiB free in container storage and
