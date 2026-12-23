@@ -159,6 +159,7 @@ var _ = Describe("Envoy pods", func() {
 				if err := k8sClient.Get(context.Background(), key, ec); err != nil || ec.Status.CacheState == nil {
 					return false
 				}
+
 				return *ec.Status.CacheState == marin3rv1alpha1.RollbackState
 			}, timeout, poll).Should(BeTrue())
 

@@ -39,6 +39,7 @@ func HelperImage() string {
 	if image := os.Getenv("MARIN3R_E2E_HELPER_IMAGE"); image != "" {
 		return image
 	}
+
 	if image := os.Getenv("MARIN3R_E2E_OPERATOR_IMAGE"); image != "" {
 		return image
 	}
@@ -193,6 +194,7 @@ func GenerateDeploymentWithInjection(key types.NamespacedName, nodeID, envoyAPI,
 	dep.Spec.Template.Annotations["marin3r.3scale.net/ports"] = fmt.Sprintf("envoy-http:%v", envoyPort)
 	dep.Spec.Template.Annotations["marin3r.3scale.net/envoy-api-version"] = envoyAPI
 	dep.Spec.Template.Annotations["marin3r.3scale.net/envoy-image"] = EnvoyImage(envoyVersion)
+
 	if image := os.Getenv("MARIN3R_E2E_HELPER_IMAGE"); image != "" {
 		dep.Spec.Template.Annotations["marin3r.3scale.net/init-manager.image"] = image
 		dep.Spec.Template.Annotations["marin3r.3scale.net/shutdown-manager.image"] = image
